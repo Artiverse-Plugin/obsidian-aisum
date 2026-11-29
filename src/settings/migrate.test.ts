@@ -42,4 +42,15 @@ describe('migrateSettings', () => {
 		const valid = migrateSettings({ transcriptSaveMode: 'file' }, 4);
 		expect(valid.transcriptSaveMode).toBe('file');
 	});
+	it('v4 旧配置迁入默认提示词预设，模板保持原值', () => {
+		const settings = migrateSettings({ promptTemplate: '自定义模板' }, 4);
+		expect(settings.promptPresets).toEqual([{ name: '默认', template: '自定义模板' }]);
+		expect(settings.activePromptPreset).toBe('默认');
+		expect(settings.promptTemplate).toBe('自定义模板');
+	});
+	it('batchConcurrency 钳制到 1-3', () => {
+		expect(migrateSettings({ batchConcurrency: 9 }, 4).batchConcurrency).toBe(1);
+		expect(migrateSettings({ batchConcurrency: 0.5 }, 4).batchConcurrency).toBe(1);
+		expect(migrateSettings({ batchConcurrency: 3 }, 4).batchConcurrency).toBe(3);
+	});
 });

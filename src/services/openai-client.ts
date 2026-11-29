@@ -2,7 +2,7 @@ import { requestUrl } from 'obsidian';
 import { t } from '../i18n';
 import type { AiSummarySettings } from '../types';
 import { CancelledError, throwIfCancelled, withCancellation, withRetry, withTimeout } from '../utils/net';
-import { asNumber, asRecord, pick, safeParseJson } from '../utils/json';
+import { asArray, asNumber, asRecord, asString, pick, safeParseJson } from '../utils/json';
 import { describeError, truncate } from '../utils/text';
 
 export interface ChatMessage {
@@ -451,4 +451,49 @@ export async function testConnection(params: ChatParams): Promise<string> {
 		{ role: 'user', content: t('llmTestUser') },
 	]);
 	return result.content;
+}
+
+/** 解析 /models 响应为去重排序的模型 ID 列表（兼容 {data:[{id}]} 与裸数组两种结构；导出供单元测试） */
+export function parseModelsResponse(json: unknown): string[] {
+	const data = asArray(pick(json, 'data'));
+	const items = data.length > 0 ? data : asArray(json);
+	const ids: string[] = [];
+	for (const item of items) {
+		const id = typeof item === 'string' ? item : asString(asRecord(item)?.id);
+		const trimmed = id.trim();
+		if (trimmed) ids.push(trimmed);
+	}
+	return [...new Set(ids)].sort((a, b) => a.localeCompare(b));
+}
+
+/** 拉取服务商模型列表（GET /models，OpenAI 兼容）；失败或列表为空时抛错 */
+export async function fetchModels(params: ChatParams, signal?: AbortSignal): Promise<string[]> {
+	assertConfigured(params);
+	const url = `${normalizeBaseUrl(params.baseUrl)}/models`;
+	try {
+		throwIfCancelled(signal);
+		const response = await withCancellation(
+			withTimeout(
+				requestUrl({
+					url,
+					method: 'GET',
+					headers: { Authorization: `Bearer ${params.apiKey.trim()}` },
+					throw: false,
+				}),
+				params.timeoutSeconds,
+				t('errTimeout', { seconds: params.timeoutSeconds }),
+			),
+			signal,
+		);
+		if (response.status < 200 || response.status >= 300) {
+			const json = safeParseJson(response.text);
+			throw new LlmError(mapHttpStatus(response.status, json === null ? '' : extractServerError(json, '')));
+		}
+		const models = parseModelsResponse(safeParseJson(response.text));
+		if (models.length === 0) throw new LlmError(t('errModelsEmpty'));
+		return models;
+	} catch (error) {
+		if (error instanceof CancelledError || error instanceof LlmError) throw error;
+		throw new LlmError(`${t('errLlmNetwork')}${t('messageSuffix')}${describeError(error)}`, true);
+	}
 }

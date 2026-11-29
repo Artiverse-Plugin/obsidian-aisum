@@ -1,7 +1,7 @@
 import { getLocale, t } from '../i18n';
 import type { AiSummarySettings, VideoChapter, VideoMeta } from '../types';
 import { DEFAULT_SETTINGS, DEFAULT_PROMPT_TEMPLATE_EN } from '../types';
-import { throwIfCancelled } from '../utils/net';
+import { CancelledError, throwIfCancelled } from '../utils/net';
 import { formatDuration, formatSubtitleTimestamp, formatUnixDate, renderTemplate } from '../utils/text';
 import { ChatParams, chatCompletion, completeOrStream, LlmError, toChatParams, TokenUsage } from './openai-client';
 
@@ -31,6 +31,8 @@ export interface SummarizeOutcome {
 	chunkCount: number;
 	/** 汇总后的用量统计；服务商未返回 usage 时为 null */
 	usage: TokenUsage | null;
+	/** 补试后仍提炼失败而被跳过的分段数（仅分段路径；0 表示无缺失） */
+	failedChunks: number;
 }
 
 /** 累加两段用量统计；任一缺失时取另一段（导出供单元测试） */
@@ -75,7 +77,11 @@ export function splitTranscript(text: string, limit = CHUNK_CHAR_LIMIT): string[
 	return chunks;
 }
 
-/** 逐块提炼字幕要点：受限并发执行，保持分块顺序；同时汇总各块用量 */
+/**
+ * 逐块提炼字幕要点：受限并发执行，保持分块顺序；同时汇总各块用量。
+ * 瞬态失败（网络/限流/5xx）的块自动补试一轮，仍失败则跳过并计入 failedCount，
+ * 由调用方在 notes 中明确说明缺失；认证/配置类错误（不可重试）直接中止任务。
+ */
 async function distillChunks(
 	params: ChatParams,
 	meta: VideoMeta,
@@ -83,47 +89,66 @@ async function distillChunks(
 	chunks: string[],
 	onProgress?: (progress: SummarizeProgress) => void,
 	signal?: AbortSignal,
-): Promise<{ partials: string[]; usage: TokenUsage | null }> {
+): Promise<{ partials: string[]; failedCount: number; usage: TokenUsage | null }> {
 	const total = chunks.length;
 	const partials: string[] = new Array<string>(total).fill('');
-	let nextIndex = 0;
-	let completed = 0;
+	const failed = new Set<number>();
 	let usage: TokenUsage | null = null;
+	let completed = 0;
 
-	const runWorker = async (): Promise<void> => {
-		for (;;) {
-			throwIfCancelled(signal);
-			const index = nextIndex;
-			nextIndex++;
-			if (index >= total) return;
-			const chunk = chunks[index];
-			if (!chunk) {
-				completed++;
-				onProgress?.({ current: completed, total });
-				continue;
-			}
-			const user = t('llmDistillUserTemplate', {
-				title: meta.title,
-				index: index + 1,
-				total,
-				language,
-				chunk,
-			});
-			const result = await chatCompletion(
-				params,
-				[{ role: 'system', content: t('llmSystemDistill') }, { role: 'user', content: user }],
-				signal,
-			);
-			partials[index] = result.content;
-			usage = addUsage(usage, result.usage);
-			completed++;
-			onProgress?.({ current: completed, total });
-		}
+	const distillOne = async (index: number): Promise<void> => {
+		const chunk = chunks[index];
+		if (!chunk) return;
+		const user = t('llmDistillUserTemplate', {
+			title: meta.title,
+			index: index + 1,
+			total,
+			language,
+			chunk,
+		});
+		const result = await chatCompletion(
+			params,
+			[{ role: 'system', content: t('llmSystemDistill') }, { role: 'user', content: user }],
+			signal,
+		);
+		partials[index] = result.content;
+		usage = addUsage(usage, result.usage);
 	};
 
-	const workerCount = Math.min(DISTILL_CONCURRENCY, total);
-	await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
-	return { partials, usage };
+	/** 受限并发处理一批索引；reportProgress 为 false 时（补试轮）不再推进进度计数 */
+	const runPool = async (list: number[], reportProgress: boolean): Promise<void> => {
+		let next = 0;
+		const worker = async (): Promise<void> => {
+			for (;;) {
+				throwIfCancelled(signal);
+				const index = list[next];
+				next++;
+				if (index === undefined) return;
+				try {
+					await distillOne(index);
+				} catch (error) {
+					if (error instanceof CancelledError) throw error;
+					// 认证/配置类错误重试无意义：直接中止任务；瞬态错误记入失败集
+					if (error instanceof LlmError && !error.retryable) throw error;
+					failed.add(index);
+				}
+				if (reportProgress) {
+					completed++;
+					onProgress?.({ current: completed, total });
+				}
+			}
+		};
+		await Promise.all(Array.from({ length: Math.min(DISTILL_CONCURRENCY, list.length) }, () => worker()));
+	};
+
+	await runPool(chunks.map((_, index) => index), true);
+	// 失败块补试一轮（chatCompletion 内部已有 3 次退避重试，此处只针对失败块再试）
+	if (failed.size > 0) {
+		const retryList = [...failed];
+		failed.clear();
+		await runPool(retryList, false);
+	}
+	return { partials, failedCount: failed.size, usage };
 }
 
 /**
@@ -178,7 +203,7 @@ export async function summarizeVideo(
 			onDelta,
 			signal,
 		);
-		return { summary: result.content, chunked: false, chunkCount: 1, usage: result.usage };
+		return { summary: result.content, chunked: false, chunkCount: 1, usage: result.usage, failedChunks: 0 };
 	}
 
 	const distill = await distillChunks(params, meta, language, chunks, onProgress, signal);
@@ -200,5 +225,6 @@ export async function summarizeVideo(
 		chunked: true,
 		chunkCount: chunks.length,
 		usage: addUsage(distill.usage, result.usage),
+		failedChunks: distill.failedCount,
 	};
 }

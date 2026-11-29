@@ -11,6 +11,10 @@ export interface SummaryDomHandlers {
 	onSave: () => void;
 	/** Anki 导出按钮 */
 	onAnki: () => void;
+	/** 「编辑字幕」：把已获取的字幕转入手动转写模式以便裁剪后重新总结 */
+	onEditTranscript: () => void;
+	/** 用户手动编辑转写文本（清除「编辑字幕」带入的来源视频关联） */
+	onTranscriptEdit: () => void;
 	/** 输入框回车 */
 	onInputEnter: () => void;
 	/** 模式切换（视频链接 / 手动转写） */
@@ -29,6 +33,7 @@ export class SummaryDom {
 	readonly runButtonEl: HTMLButtonElement;
 	readonly saveButtonEl: HTMLButtonElement;
 	readonly ankiButtonEl: HTMLButtonElement;
+	readonly editTranscriptButtonEl: HTMLButtonElement;
 	readonly statusEl: HTMLElement;
 	readonly errorEl: HTMLElement;
 	readonly metaEl: HTMLElement;
@@ -90,6 +95,8 @@ export class SummaryDom {
 			attr: { rows: '8' },
 		});
 		this.transcriptEl.spellcheck = false;
+		// 手动编辑转写文本时通知视图（「编辑字幕」程序化填值不触发 input 事件）
+		this.transcriptEl.addEventListener('input', () => handlers.onTranscriptEdit());
 		this.manualTitleEl = this.manualFields.createEl('input', {
 			type: 'text',
 			cls: 'aisum-manual-field',
@@ -122,6 +129,13 @@ export class SummaryDom {
 		});
 		this.ankiButtonEl.disabled = true;
 		this.ankiButtonEl.addEventListener('click', () => handlers.onAnki());
+		this.editTranscriptButtonEl = buttonRow.createEl('button', {
+			text: t('btnEditTranscript'),
+			cls: 'aisum-btn aisum-btn-secondary',
+			attr: { type: 'button' },
+		});
+		this.editTranscriptButtonEl.disabled = true;
+		this.editTranscriptButtonEl.addEventListener('click', () => handlers.onEditTranscript());
 
 		this.statusEl = wrap.createDiv({ cls: 'aisum-status aisum-status-idle' });
 		this.errorEl = wrap.createDiv({ cls: 'aisum-error' });

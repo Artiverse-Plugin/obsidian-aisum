@@ -10,27 +10,41 @@ export interface BatchQueueResult {
 }
 
 /**
- * 顺序执行批量队列：单条失败不中断（取消除外），返回成功数与失败清单。
- * task 抛出 CancelledError 时整体中止并向调用方上抛。
+ * 执行批量队列（worker pool，并发度由 concurrency 控制）：单条失败不中断（取消除外），
+ * 返回成功数与失败清单。task 抛出 CancelledError 时整体中止并向调用方上抛。
  */
 export async function runBatchQueue(
 	bvids: string[],
 	task: (bvid: string, index: number) => Promise<void>,
 	signal?: AbortSignal,
+	concurrency = 1,
 ): Promise<BatchQueueResult> {
 	const failures: { bvid: string; message: string }[] = [];
-	let index = 0;
-	for (const bvid of bvids) {
-		throwIfCancelled(signal);
-		index++;
-		try {
-			await task(bvid, index);
-		} catch (error) {
-			if (error instanceof CancelledError) throw error;
-			failures.push({ bvid, message: describeError(error) });
+	const total = bvids.length;
+	let nextIndex = 0;
+
+	const runWorker = async (): Promise<void> => {
+		for (;;) {
+			throwIfCancelled(signal);
+			const index = nextIndex;
+			nextIndex++;
+			if (index >= total) return;
+			const bvid = bvids[index];
+			if (!bvid) continue;
+			try {
+				await task(bvid, index + 1);
+			} catch (error) {
+				if (error instanceof CancelledError) throw error;
+				failures.push({ bvid, message: describeError(error) });
+			}
 		}
-	}
-	return { ok: bvids.length - failures.length, total: bvids.length, failures };
+	};
+
+	const workerCount = Math.max(1, Math.min(Math.floor(concurrency), total || 1));
+	await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+	// 任一 worker 因取消中止时整体上抛；此处兜底在取消后不再返回部分结果
+	throwIfCancelled(signal);
+	return { ok: total - failures.length, total, failures };
 }
 
 /** 解析批量输入为去重后的 BV 号列表（短链逐个展开；解析失败视为整体失败并上抛） */

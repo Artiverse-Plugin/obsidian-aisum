@@ -82,6 +82,8 @@ export class SummaryView extends ItemView {
 	private danmakuText: string | null = null;
 	/** 当前分P的视频看点（UP 主标注章节）；随获取更新，供「章节要点」对齐 */
 	private chapters: VideoChapter[] = [];
+	/** 「编辑字幕」转入手动模式时的来源视频元数据；用户重新编辑转写文本后清空 */
+	private manualSourceMeta: VideoMeta | null = null;
 	/** 当前批量的队列状态（批量进行与结束后展示，可重试失败项） */
 	private queueItems: QueueItem[] = [];
 	/** 「应用到全部」策略：批量中首次选择后不再询问；新任务开始时重置 */
@@ -140,6 +142,11 @@ export class SummaryView extends ItemView {
 			},
 			onAnki: () => {
 				if (this.lastResult && !this.running) void this.exportAnki();
+			},
+			onEditTranscript: () => this.transferToManual(),
+			onTranscriptEdit: () => {
+				// 用户重新编辑转写文本后，不再关联来源视频（避免错误更新他人笔记）
+				this.manualSourceMeta = null;
 			},
 			onModeChange: (mode) => this.setMode(mode),
 			onInputEnter: () => {
@@ -219,6 +226,7 @@ export class SummaryView extends ItemView {
 		this.setBusy(true);
 		this.clearError();
 		this.dom.saveButtonEl.disabled = true;
+		this.dom.editTranscriptButtonEl.disabled = true;
 		try {
 			await fn(controller.signal);
 		} catch (error) {
@@ -227,6 +235,7 @@ export class SummaryView extends ItemView {
 			this.setBusy(false);
 			this.abortController = null;
 			this.dom.saveButtonEl.disabled = !this.lastResult;
+			this.dom.editTranscriptButtonEl.disabled = !this.lastResult;
 		}
 	}
 
@@ -291,16 +300,18 @@ export class SummaryView extends ItemView {
 			this.setStatus('error', t('errEmptyTranscript'));
 			return;
 		}
+		// 「编辑字幕」转入时保留来源视频的元数据与 bvid：总结仍归属原视频（可更新同一笔记）
+		const source = this.manualSourceMeta;
 		const meta: VideoMeta = {
-			bvid: '',
-			title: this.dom.manualTitleEl.value.trim() || t('manualDefaultTitle'),
-			author: t('untitledAuthor'),
-			publishDate: 0,
-			duration: 0,
-			desc: '',
-			cover: '',
+			bvid: source?.bvid ?? '',
+			title: this.dom.manualTitleEl.value.trim() || source?.title || t('manualDefaultTitle'),
+			author: source?.author ?? t('untitledAuthor'),
+			publishDate: source?.publishDate ?? 0,
+			duration: source?.duration ?? 0,
+			desc: source?.desc ?? '',
+			cover: source?.cover ?? '',
 			url: this.dom.manualUrlEl.value.trim(),
-			source: 'manual',
+			source: source ? 'bilibili' : 'manual',
 		};
 		const subtitle: SubtitleResult = {
 			text: transcript,
@@ -333,8 +344,15 @@ export class SummaryView extends ItemView {
 		await this.summarizeAndFinish(resource.meta, subtitle, notes, signal);
 	}
 
-	/** 批量模式：顺序处理多个视频，单条失败不中断队列 */
+	/** 生效的批量并发度（设置钳制到 ≥1） */
+	private effectiveConcurrency(): number {
+		return Math.max(1, Math.floor(this.plugin.settings.batchConcurrency || 1));
+	}
+
+	/** 批量模式：按设置的并发度处理多个视频，单条失败不中断队列 */
 	private async runBatch(bvids: string[], signal: AbortSignal): Promise<void> {
+		// 并发度在批量开始时读取，任务中途修改设置不影响本批
+		const concurrency = this.effectiveConcurrency();
 		const result = await runBatchQueue(
 			bvids,
 			async (bvid, index) => {
@@ -353,6 +371,7 @@ export class SummaryView extends ItemView {
 				}
 			},
 			signal,
+			concurrency,
 		);
 
 		if (result.ok === 0) {
@@ -485,6 +504,7 @@ export class SummaryView extends ItemView {
 	/**
 	 * 总结阶段共用流程：生成（流式可选）→ 时间戳链接化 → 预览 → 状态 →（自动）保存 → 历史。
 	 * options.openNote 为 false 时（批量条目）自动保存不打开笔记。
+	 * 并发批量（并发度 >1）中不使用流式预览：多个任务的增量会互相交错混入同一预览区。
 	 */
 	private async summarizeAndFinish(
 		meta: VideoMeta,
@@ -494,6 +514,7 @@ export class SummaryView extends ItemView {
 		options?: { openNote?: boolean },
 	): Promise<void> {
 		const settings = this.plugin.settings;
+		const useStreamPreview = settings.streamOutput && !(this.isBatchRun && this.effectiveConcurrency() > 1);
 		const outcome = await summarizeVideo(settings, meta, subtitle.text, {
 			onProgress: (progress) => {
 				this.setStatus(
@@ -504,12 +525,15 @@ export class SummaryView extends ItemView {
 				);
 			},
 			signal,
-			onDelta: settings.streamOutput ? this.createStreamHandler() : undefined,
+			onDelta: useStreamPreview ? this.createStreamHandler() : undefined,
 			danmaku: this.danmakuText ?? undefined,
 			chapters: this.chapters,
 		});
 		if (outcome.chunked) {
 			notes.push(t('chunkedNote', { count: outcome.chunkCount }));
+		}
+		if (outcome.failedChunks > 0) {
+			notes.push(t('chunkFailedNote', { count: outcome.failedChunks }));
 		}
 		if (outcome.usage) {
 			notes.push(
@@ -521,20 +545,21 @@ export class SummaryView extends ItemView {
 			);
 		}
 
-		this.lastResult = {
+		const result: SummaryResult = {
 			meta,
 			subtitle,
 			// 手动转写无视频链接时跳过时间戳链接化
 			summary: meta.url ? linkifyTimestamps(outcome.summary, meta.url, meta.duration) : outcome.summary,
 			notes,
 		};
+		this.lastResult = result;
 		await this.renderPreview();
 		this.dom.saveButtonEl.disabled = false;
 		this.dom.ankiButtonEl.disabled = false;
 		this.setStatus('success', t('statusDoneFull'));
 
 		if (settings.autoSave) {
-			await this.save({ openNote: options?.openNote });
+			await this.save({ openNote: options?.openNote, result });
 		}
 		void this.refreshHistory();
 	}
@@ -552,14 +577,16 @@ export class SummaryView extends ItemView {
 	/**
 	 * 保存当前总结到 Vault（检测已有总结并按设置的冲突策略处理）；返回保存结果。
 	 * options.openNote 为 false 时不自动打开笔记（批量条目）；其余场景受「保存后打开笔记」设置控制。
+	 * options.result 供并发批量条目传入自己的结果，避免共享 lastResult 串位。
 	 */
-	private async save(options: { openNote?: boolean } = {}): Promise<SaveOutcome | null> {
-		if (!this.lastResult) return null;
+	private async save(options: { openNote?: boolean; result?: SummaryResult } = {}): Promise<SaveOutcome | null> {
+		const result = options.result ?? this.lastResult;
+		if (!result) return null;
 		this.dom.saveButtonEl.disabled = true;
 		try {
 			this.setStatus('save');
 			const settings = this.plugin.settings;
-			const outcome = await saveSummaryToFile(this.app, settings, this.lastResult, {
+			const outcome = await saveSummaryToFile(this.app, settings, result, {
 				resolveExistingSummary: async (latestPath, count) => {
 					// 批量中已选择「应用到全部」时直接采用，不再询问
 					if (this.existingSummaryPolicy !== null) return this.existingSummaryPolicy;
@@ -578,14 +605,9 @@ export class SummaryView extends ItemView {
 			this.setStatus('success', t('statusSavedTemplate', { path: outcome.path }));
 			new Notice(t('noticeSavedTemplate', { path: outcome.path }));
 			// 伴生字幕文件：设置为「伴生字幕文件」时随保存写入；失败不影响总结保存本身
-			if (this.plugin.settings.transcriptSaveMode === 'file' && this.lastResult.subtitle.text.trim()) {
+			if (this.plugin.settings.transcriptSaveMode === 'file' && result.subtitle.text.trim()) {
 				try {
-					await saveTranscriptFile(
-						this.app,
-						this.plugin.settings,
-						this.lastResult.meta,
-						this.lastResult.subtitle.text,
-					);
+					await saveTranscriptFile(this.app, this.plugin.settings, result.meta, result.subtitle.text);
 				} catch (error) {
 					new Notice(`${t('noticeTranscriptFail')}${describeError(error)}`, 8000);
 				}
@@ -654,5 +676,15 @@ export class SummaryView extends ItemView {
 		this.setMode('video');
 		this.dom.inputEl.value = trimmed;
 		if (!this.running) void this.run();
+	}
+
+	/** 「编辑字幕」：把已获取的字幕转入手动转写模式，可裁剪片头片尾/广告段后重新总结 */
+	private transferToManual(): void {
+		if (this.running || !this.lastResult) return;
+		this.manualSourceMeta = this.lastResult.meta;
+		this.setMode('manual');
+		this.dom.transcriptEl.value = this.lastResult.subtitle.text;
+		this.dom.manualTitleEl.value = this.lastResult.meta.title;
+		this.dom.manualUrlEl.value = this.lastResult.meta.url;
 	}
 }

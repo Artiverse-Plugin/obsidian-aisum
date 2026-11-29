@@ -10,7 +10,7 @@ import type { AiSummarySettings } from './types';
 const SETTINGS_SAVE_DEBOUNCE_MS = 500;
 
 /** 当前设置数据版本；数据结构不兼容变更时递增并在 migrateSettings 中补充迁移逻辑 */
-const SETTINGS_DATA_VERSION = 4;
+const SETTINGS_DATA_VERSION = 5;
 
 export default class AiSummaryPlugin extends Plugin {
 	settings: AiSummarySettings = { ...DEFAULT_SETTINGS };

@@ -111,6 +111,12 @@ export interface AiSummarySettings {
 	providers: ProviderProfile[];
 	/** 当前生效档案的名称 */
 	activeProvider: string;
+	/** 提示词模板预设列表（至少一项；promptTemplate 为当前预设的镜像） */
+	promptPresets: PromptPreset[];
+	/** 当前生效提示词预设的名称 */
+	activePromptPreset: string;
+	/** 批量总结并发度（1-3）；1 为顺序处理 */
+	batchConcurrency: number;
 }
 
 /** 一套 API 供应商配置（切换时镜像到顶层 apiBaseUrl/apiKey/model） */
@@ -119,6 +125,12 @@ export interface ProviderProfile {
 	baseUrl: string;
 	apiKey: string;
 	model: string;
+}
+
+/** 一套提示词模板预设（切换时模板镜像到顶层 promptTemplate） */
+export interface PromptPreset {
+	name: string;
+	template: string;
 }
 
 export const VIEW_TYPE_AI_SUMMARY = 'ai-summary-view';
@@ -211,4 +223,7 @@ export const DEFAULT_SETTINGS: AiSummarySettings = {
 	noteTags: '',
 	providers: [],
 	activeProvider: '',
+	promptPresets: [],
+	activePromptPreset: '',
+	batchConcurrency: 1,
 };

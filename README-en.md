@@ -11,12 +11,15 @@ Paste a Bilibili video link or BV id and the plugin automatically fetches video 
 - Ribbon icon and "Open AI summary view" command; dedicated `ItemView` page (view type: `ai-summary-view`)
 - Input support: full video URLs (with query params), `b23.tv` short links, plain BV ids
 - Manual transcript fallback: switch to "Manual transcript" mode and paste a transcript to produce the same structured summary note (works for subtitle-less videos, podcasts and lectures)
+- Edit-transcript re-summarize: one click moves the fetched subtitles into manual mode so you can trim intros/outros/ad segments and re-summarize (keeps the original video attribution and can update the same note)
 - Multiple API profiles: maintain several "URL + key + model" sets and switch in the settings (keys stored locally only)
-- Batch summarization: paste multiple links at once; they are processed sequentially, a queue panel shows per-item status, failed items retry with one click, and you can cancel anytime. Notes saved during a batch are not opened automatically, avoiding a flood of tabs
+- Multiple prompt presets: maintain several prompt templates and switch in the settings; template edits only apply to the active preset
+- Model list fetching: fetch available model IDs from the provider (`/models`) in one click; pick from a dropdown with manual input as fallback
+- Batch summarization: paste multiple links at once; they are processed sequentially or with adjustable concurrency (1-3), a queue panel shows per-item status, failed items retry with one click, and you can cancel anytime. Notes saved during a batch are not opened automatically, avoiding a flood of tabs
 - Automatic video metadata: title, author, publish date, duration, cover, etc.
 - Multi-part (multi-P) videos: when multiple parts are detected, switch parts in-page and re-summarize with one click; the `?p=N` parameter in the link selects that part automatically (a clear error is shown if the part does not exist)
 - Automatic subtitles (CC / AI subtitles) joined in chronological order as `[mm:ss] content` plain text; switch tracks in-page when multiple tracks exist
-- Long-subtitle chunking: key points distilled concurrently (3-way), then merged into the final summary to stay within model context
+- Long-subtitle chunking: key points distilled concurrently (3-way), then merged into the final summary to stay within model context; segments that still fail after retries are skipped and disclosed in the note
 - Streaming output: watch the summary as it is generated (falls back to a single response automatically if the provider doesn't support streaming; the connection is closed on streaming idle timeout; falls back to a single request when streaming is blocked by cross-origin policy)
 - Video chapters (view points): the uploader-provided chapter timeline is fetched together with subtitles (no extra request) and provided to the model for the chapter notes section; omitted for videos without chapters
 - Raw transcript saving (optional): append a collapsed appendix to the note, or write a companion transcript .md file in the output folder for retrieval and further processing
@@ -50,6 +53,8 @@ Paste a Bilibili video link or BV id and the plugin automatically fetches video 
    ```
 3. Restart Obsidian and enable **Bilibili AI Summary** in **Settings → Community plugins**
 
+> Requires Obsidian **1.13.0** or later (the settings tab uses the declarative settings API and is wired into global settings search).
+
 ## Configuration
 
 The settings tab contains the following options (stored in local `data.json`, which is git-ignored):
@@ -65,6 +70,7 @@ The settings tab contains the following options (stored in local `data.json`, wh
 | Max tokens | `4096` | Max tokens per reply; 0 means no limit |
 | Timeout (seconds) | `120` | Per-request AI timeout |
 | Summary prompt template | built-in | Supports the `{{title}}`, `{{author}}`, `{{language}}`, `{{subtitle}}`, `{{url}}`, `{{bvid}}`, `{{duration}}`, `{{pubdate}}` placeholders |
+| Prompt presets | `Default` | Switch between multiple prompt templates; template edits only apply to the active preset |
 | Summary language | `中文` (Chinese) | Language for the generated summary |
 | Subtitle language priority | `zh-CN, ai-zh, en` | Comma-separated codes matched by priority; empty = first available track |
 | Output folder | `AI总结` | Relative to the vault root, created automatically; empty = vault root |
@@ -75,6 +81,7 @@ The settings tab contains the following options (stored in local `data.json`, wh
 | Auto save | on | Save to the vault automatically when the summary is ready |
 | Open note after save | on | Open the saved note in a new tab; always skipped during batch runs |
 | File conflict strategy | append timestamp | Overwrite / append timestamp / ask |
+| Batch concurrency | 1 | How many videos to process at once during batch summarization (1-3, sequential by default) |
 | Bilibili cookie | empty | Optional; for login-only content such as AI subtitles, with a one-click validity test |
 | Streaming output | on | Show the summary as it is generated |
 | Danmaku-assisted summary | off | Provide sampled danmaku to the model as supplementary material (experimental) |
@@ -149,13 +156,8 @@ Other than the above, the plugin sends no data anywhere else.
 - **API risk**: Bilibili has no official public API; endpoints may change or trigger risk control (-412/-352) at any time. Configuring a cookie improves success rates
 - **Duration limits**: very long subtitles are distilled in segments and merged, so some detail loss is inevitable; subtitle timestamps are kept as raw data without chapter alignment
 - **Danmaku-assisted summary**: experimental; the danmaku API is an unofficial legacy endpoint. If its structure changes, the summary automatically degrades to exclude danmaku
-- **Settings search**: the settings tab does not yet adopt the Obsidian 1.13 declarative settings search API (functionality is unaffected)
 - **Mobile**: no Node/Electron-specific APIs are used; the desktop experience is well exercised — see [docs/testing-checklist.md](docs/testing-checklist.md) for the mobile verification checklist
 - Summary quality depends on the model and subtitle quality; verify key information yourself
-
-## Planned (not implemented)
-
-- Obsidian 1.13 declarative settings API adoption (pending the official typings update)
 
 ## Development
 

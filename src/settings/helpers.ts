@@ -47,21 +47,20 @@ function attachValidationError(setting: Setting): ValidationFeedback {
 	};
 }
 
-/** 构建带校验的设置项：输入不合法时高亮输入框并内联提示，且不触发保存 */
-export function addValidatedSetting(
-	parent: HTMLElement,
-	options: {
-		name: string;
-		desc: string;
-		placeholder?: string;
-		value: string;
-		inputType?: 'text' | 'number';
-		validate?: (value: string) => string | null;
-		onValid: (value: string) => Promise<void>;
-	},
-): Setting {
+export interface ValidatedSettingOptions {
+	name: string;
+	desc: string;
+	placeholder?: string;
+	value: string;
+	inputType?: 'text' | 'number';
+	validate?: (value: string) => string | null;
+	onValid: (value: string) => Promise<void>;
+}
+
+/** 填充一个已创建的 Setting（声明式 render 回调与命令式 display 共用同一构建逻辑） */
+export function populateValidatedSetting(setting: Setting, options: ValidatedSettingOptions): Setting {
 	let feedback: ValidationFeedback | null = null;
-	const setting = new Setting(parent).setName(options.name).setDesc(options.desc);
+	setting.setName(options.name).setDesc(options.desc);
 	setting.addText((text) => {
 		if (options.inputType) text.inputEl.type = options.inputType;
 		text.setPlaceholder(options.placeholder ?? '').setValue(options.value);
@@ -78,4 +77,9 @@ export function addValidatedSetting(
 		});
 	});
 	return setting;
+}
+
+/** 构建带校验的设置项：输入不合法时高亮输入框并内联提示，且不触发保存 */
+export function addValidatedSetting(parent: HTMLElement, options: ValidatedSettingOptions): Setting {
+	return populateValidatedSetting(new Setting(parent), options);
 }

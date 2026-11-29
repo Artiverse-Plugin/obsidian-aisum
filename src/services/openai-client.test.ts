@@ -5,7 +5,9 @@ import {
 	extractSseDelta,
 	extractSseUsage,
 	extractUsage,
+	fetchModels,
 	getConfigError,
+	parseModelsResponse,
 	streamChatCompletion,
 } from './openai-client';
 import type { ChatMessage, ChatParams } from './openai-client';
@@ -212,5 +214,42 @@ describe('streamChatCompletion', () => {
 		stubFetch(async () => failingStreamResponse('data: {"choices":[{"delta":{"content":"部分"}}]}\n\n'));
 		await expect(streamChatCompletion(streamParams, messages, () => undefined)).rejects.toThrow();
 		expect(requestUrlMock).not.toHaveBeenCalled();
+	});
+});
+
+describe('parseModelsResponse / fetchModels', () => {
+	const modelsParams: ChatParams = {
+		baseUrl: 'https://api.example.com/v1',
+		apiKey: 'k',
+		model: 'gpt-4o-mini',
+		temperature: 0.3,
+		maxTokens: 4096,
+		timeoutSeconds: 5,
+	};
+	it('解析 OpenAI 标准结构并去重排序', () => {
+		expect(
+			parseModelsResponse({ data: [{ id: 'b-model' }, { id: 'a-model' }, { id: 'a-model' }, { extra: 1 }] }),
+		).toEqual(['a-model', 'b-model']);
+	});
+	it('兼容裸数组与字符串项', () => {
+		expect(parseModelsResponse(['z', 'a', 'm'])).toEqual(['a', 'm', 'z']);
+		expect(parseModelsResponse({ data: ['x', { id: 'y' }] })).toEqual(['x', 'y']);
+	});
+	it('空数据返回空数组', () => {
+		expect(parseModelsResponse({})).toEqual([]);
+		expect(parseModelsResponse(null)).toEqual([]);
+	});
+	it('fetchModels：HTTP 错误上抛且不重试', async () => {
+		mockRequestUrl(401, JSON.stringify({ error: { message: 'bad key' } }));
+		await expect(fetchModels(modelsParams)).rejects.toThrow();
+		expect(requestUrlMock).toHaveBeenCalledTimes(1);
+	});
+	it('fetchModels：空列表抛出明确错误', async () => {
+		mockRequestUrl(200, JSON.stringify({ data: [] }));
+		await expect(fetchModels(modelsParams)).rejects.toThrow();
+	});
+	it('fetchModels：正常返回去重排序后的模型列表', async () => {
+		mockRequestUrl(200, JSON.stringify({ data: [{ id: 'b' }, { id: 'a' }] }));
+		await expect(fetchModels(modelsParams)).resolves.toEqual(['a', 'b']);
 	});
 });

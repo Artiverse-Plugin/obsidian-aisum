@@ -2,7 +2,7 @@
 	"id": "bilibili-ai-summary",
 	"name": "Bilibili AI Summary",
 	"version": "0.2.0",
-	"minAppVersion": "1.7.2",
+	"minAppVersion": "1.13.0",
 	"description": "Fetch Bilibili subtitles and generate structured AI summaries with any OpenAI-compatible API, saved as Markdown knowledge-base notes.",
 	"author": "JasonShane",
 	"isDesktopOnly": false

@@ -23,6 +23,7 @@ export const en: Messages = {
 	btnStart: 'Summarize',
 	btnCancelTask: 'Cancel',
 	btnSave: 'Save to vault',
+	btnEditTranscript: 'Edit transcript',
 	previewLabel: 'Result preview',
 	statusIdle: 'Idle',
 	statusParse: 'Parsing input…',
@@ -59,6 +60,8 @@ export const en: Messages = {
 		'The subtitle is long ({{count}} segments); key points were distilled per segment and merged into the final summary.',
 	usageNote:
 		'Token usage for this summary: {{prompt}} input / {{completion}} output, {{total}} total',
+	chunkFailedNote:
+		'{{count}} subtitle segment(s) failed to distill even after retries and were skipped; the summary may be missing their content.',
 	errPageNoSubtitle: 'No subtitles available for this part (CC/AI subtitles may not exist yet)',
 
 	// Batch summarization
@@ -189,6 +192,7 @@ export const en: Messages = {
 	errNoBaseUrl: 'API base URL is not configured; set it in the plugin settings',
 	errNoApiKey: 'API key is not configured; set it in the plugin settings',
 	errNoModel: 'Model is not configured; set it in the plugin settings',
+	errModelsEmpty: 'The provider returned no models',
 	errLlmNetwork: 'AI API network request failed',
 	errTimeout: 'Request timed out after {{seconds}} s; increase the timeout in the settings',
 	errAuth: 'Authentication failed ({{status}}): invalid API key or no permission{{message}}',
@@ -225,6 +229,11 @@ export const en: Messages = {
 	settingsApiKeyPlaceholder: 'Paste your API key here',
 	settingsModel: 'Model',
 	settingsModelDesc: 'Model ID as provided by your provider',
+	settingsFetchModels: 'Fetch model list',
+	settingsModelChoicesDesc:
+		'Fetched {{count}} models from the provider; the button on the right switches back to manual input',
+	btnManualModel: 'Switch to manual model ID input',
+	noticeModelsFail: 'Failed to fetch the model list: ',
 	settingsTemperature: 'Temperature',
 	settingsTemperatureDesc: 'Sampling temperature, 0-2, default 0.3',
 	settingsMaxTokens: 'Max tokens',
@@ -238,6 +247,13 @@ export const en: Messages = {
 	noticeTestOk: 'API connection OK. Model replied: {{reply}}',
 	noticeTestFail: 'API connection failed: ',
 	settingsSummary: 'Summary settings',
+	settingsActivePreset: 'Prompt presets',
+	settingsPresetsDesc:
+		'Switch between multiple prompt templates; editing the template below only applies to the active preset',
+	presetNew: 'New preset',
+	presetDelete: 'Delete preset',
+	presetNewName: 'Preset',
+	noticePresetLast: 'Keep at least one prompt preset',
 	settingsPrompt: 'Summary prompt template',
 	settingsPromptDesc:
 		'Supported placeholders: {{title}} video title, {{author}} author, {{language}} language, {{subtitle}} subtitle content, {{url}} video link, {{bvid}} BV id, {{duration}} duration, {{pubdate}} publish date',
@@ -275,6 +291,10 @@ export const en: Messages = {
 	transcriptOff: 'Off',
 	transcriptAppendix: 'Appendix in note (collapsed)',
 	transcriptFile: 'Companion transcript file',
+	settingsBatchConcurrency: 'Batch concurrency',
+	settingsBatchConcurrencyDesc:
+		'How many videos to process at once during batch summarization; higher is faster but more likely to hit provider rate limits',
+	batchConcurrencySequential: '1 (sequential)',
 	settingsBilibili: 'Bilibili',
 	settingsCookie: 'Bilibili cookie (optional)',
 	settingsCookieDesc:

@@ -21,6 +21,7 @@ export const zh = {
 	btnStart: '开始总结',
 	btnCancelTask: '取消总结',
 	btnSave: '保存到 vault',
+	btnEditTranscript: '编辑字幕',
 	previewLabel: '生成结果预览',
 	statusIdle: '待输入',
 	statusParse: '解析输入…',
@@ -55,6 +56,8 @@ export const zh = {
 	noticeSaveCancelled: '已取消保存',
 	chunkedNote: '字幕较长（共 {{count}} 段），已分段提炼要点后汇总生成。',
 	usageNote: '本次生成消耗 tokens：输入 {{prompt}} / 输出 {{completion}}，合计 {{total}}',
+	chunkFailedNote:
+		'有 {{count}} 段字幕提炼失败（重试后仍未成功），已跳过；总结可能缺少对应部分的内容。',
 	errPageNoSubtitle: '该分P没有可用字幕（可能尚未生成 CC/AI 字幕）',
 
 	// 批量总结
@@ -178,6 +181,7 @@ export const zh = {
 	errNoBaseUrl: '未配置 API Base URL，请在插件设置中填写',
 	errNoApiKey: '未配置 API Key，请在插件设置中填写',
 	errNoModel: '未配置 Model，请在插件设置中填写',
+	errModelsEmpty: '服务商未返回任何模型',
 	errLlmNetwork: 'AI 接口网络请求失败',
 	errTimeout: '请求超时（{{seconds}} 秒），可在设置中调大 Timeout',
 	errAuth: '认证失败（{{status}}）：API Key 无效或无权限{{message}}',
@@ -211,6 +215,10 @@ export const zh = {
 	settingsApiKeyPlaceholder: '在此粘贴 API 密钥',
 	settingsModel: '模型',
 	settingsModelDesc: '模型名称，需与服务商提供的模型 ID 一致',
+	settingsFetchModels: '获取模型列表',
+	settingsModelChoicesDesc: '从服务商获取到 {{count}} 个模型；右侧按钮切回手动输入',
+	btnManualModel: '切换为手动输入模型 ID',
+	noticeModelsFail: '获取模型列表失败：',
 	settingsTemperature: 'Temperature',
 	settingsTemperatureDesc: '采样温度，0-2，默认 0.3',
 	settingsMaxTokens: 'Max tokens',
@@ -224,6 +232,12 @@ export const zh = {
 	noticeTestOk: 'API 连接成功，模型回复：{{reply}}',
 	noticeTestFail: 'API 连接失败：',
 	settingsSummary: '总结设置',
+	settingsActivePreset: '提示词预设',
+	settingsPresetsDesc: '多套提示词模板快速切换；下方模板编辑仅作用于当前预设',
+	presetNew: '新建预设',
+	presetDelete: '删除预设',
+	presetNewName: '预设',
+	noticePresetLast: '至少保留一个提示词预设',
 	settingsPrompt: '总结提示词模板',
 	settingsPromptDesc:
 		'支持占位符：{{title}} 视频标题、{{author}} 作者、{{language}} 语言、{{subtitle}} 字幕内容、{{url}} 视频链接、{{bvid}} BV 号、{{duration}} 时长、{{pubdate}} 发布日期',
@@ -254,6 +268,9 @@ export const zh = {
 	transcriptOff: '不保存',
 	transcriptAppendix: '笔记附录（折叠）',
 	transcriptFile: '伴生字幕文件',
+	settingsBatchConcurrency: '批量并发数',
+	settingsBatchConcurrencyDesc: '批量总结时同时处理的视频数；并发越高越快，但更易触发服务商限流',
+	batchConcurrencySequential: '1（顺序处理）',
 	settingsBilibili: 'Bilibili',
 	settingsCookie: 'Bilibili cookie（可选）',
 	settingsCookieDesc:
