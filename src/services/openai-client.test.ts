@@ -1,6 +1,65 @@
-import { describe, expect, it } from 'vitest';
-import { applyMaxTokens, extractSseDelta, getConfigError } from './openai-client';
-import type { ChatParams } from './openai-client';
+import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { requestUrl } from 'obsidian';
+import {
+	applyMaxTokens,
+	extractSseDelta,
+	extractSseUsage,
+	extractUsage,
+	getConfigError,
+	streamChatCompletion,
+} from './openai-client';
+import type { ChatMessage, ChatParams } from './openai-client';
+
+// 流式回退测试需要可控的 requestUrl：替换为可编程 mock（其余测试不触网）
+vi.mock('obsidian', () => ({ requestUrl: vi.fn() }));
+
+const requestUrlMock = requestUrl as unknown as Mock;
+/** 流式实现内部调用 window.fetch；测试环境（setup.ts）中 window 即 globalThis，直接替换其 fetch */
+type FetchStub = (url: string | URL | Request, init?: { body?: string }) => Promise<Response>;
+const originalFetch = window.fetch.bind(window);
+
+function stubFetch(impl: FetchStub): void {
+	(window as unknown as { fetch: unknown }).fetch = vi.fn(impl);
+}
+
+afterEach(() => {
+	(window as unknown as { fetch: unknown }).fetch = originalFetch;
+	// reset 而非 clear：清除 mockResolvedValue 实现，避免跨测试泄漏
+	vi.resetAllMocks();
+});
+
+function mockRequestUrl(status: number, text: string): void {
+	requestUrlMock.mockResolvedValue({ status, text });
+}
+
+/** 构造正常结束的 SSE Response（Node 全局 Response/ReadableStream） */
+function sseResponse(events: string[]): Response {
+	const encoder = new TextEncoder();
+	const stream = new ReadableStream<Uint8Array>({
+		start(controller) {
+			for (const event of events) controller.enqueue(encoder.encode(event));
+			controller.close();
+		},
+	});
+	return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+}
+
+/** 构造先发出一个事件、下次读取时中途出错的 SSE Response（pull 时机保证事件先送达） */
+function failingStreamResponse(firstEvent: string): Response {
+	const encoder = new TextEncoder();
+	let sent = false;
+	const stream = new ReadableStream<Uint8Array>({
+		pull(controller) {
+			if (!sent) {
+				sent = true;
+				controller.enqueue(encoder.encode(firstEvent));
+				return;
+			}
+			controller.error(new Error('stream aborted'));
+		},
+	});
+	return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+}
 
 describe('getConfigError', () => {
 	const base: ChatParams = {
@@ -59,5 +118,99 @@ describe('applyMaxTokens', () => {
 		applyMaxTokens(body, 0, 'gpt-4o-mini');
 		expect(body.max_tokens).toBeUndefined();
 		expect(body.max_completion_tokens).toBeUndefined();
+	});
+});
+
+describe('extractUsage / extractSseUsage', () => {
+	it('提取 usage 字段；total 缺失时按输入+输出求和', () => {
+		expect(extractUsage({ usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } })).toEqual({
+			promptTokens: 10,
+			completionTokens: 5,
+			totalTokens: 15,
+		});
+		expect(extractUsage({ usage: { prompt_tokens: 10, completion_tokens: 5 } })).toEqual({
+			promptTokens: 10,
+			completionTokens: 5,
+			totalTokens: 15,
+		});
+	});
+	it('无 usage、空 usage 或结构异常时返回 null', () => {
+		expect(extractUsage({})).toBeNull();
+		expect(extractUsage({ usage: {} })).toBeNull();
+		expect(extractUsage(null)).toBeNull();
+	});
+	it('从 SSE 事件中提取 usage', () => {
+		expect(
+			extractSseUsage(
+				'data: {"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":2,"total_tokens":3}}\n\ndata: [DONE]',
+			),
+		).toEqual({ promptTokens: 1, completionTokens: 2, totalTokens: 3 });
+		expect(extractSseUsage('data: {"choices":[{"delta":{"content":"x"}}]}')).toBeNull();
+	});
+});
+
+describe('streamChatCompletion', () => {
+	const streamParams: ChatParams = {
+		baseUrl: 'https://api.example.com/v1',
+		apiKey: 'k',
+		model: 'gpt-4o-mini',
+		temperature: 0.3,
+		maxTokens: 4096,
+		timeoutSeconds: 5,
+	};
+	const messages: ChatMessage[] = [{ role: 'user', content: 'hi' }];
+
+	it('fetch 传输层失败（如 CORS）时回退为 requestUrl 整体请求', async () => {
+		stubFetch(async () => {
+			throw new TypeError('Failed to fetch');
+		});
+		mockRequestUrl(
+			200,
+			JSON.stringify({
+				choices: [{ message: { content: '回退成功' } }],
+				usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
+			}),
+		);
+		const deltas: string[] = [];
+		const result = await streamChatCompletion(streamParams, messages, (delta) => deltas.push(delta));
+		expect(result.content).toBe('回退成功');
+		expect(result.usage?.totalTokens).toBe(5);
+		expect(deltas).toEqual(['回退成功']);
+	}, 15000);
+
+	it('服务商拒绝 stream_options 时去除该参数重试，并从 SSE 最终块读取用量', async () => {
+		const bodies: string[] = [];
+		stubFetch(async (_url, init) => {
+			bodies.push(init?.body ?? '');
+			if (bodies.length === 1) {
+				return new Response(JSON.stringify({ error: { message: 'Unknown field: stream_options' } }), {
+					status: 400,
+					headers: { 'content-type': 'application/json' },
+				});
+			}
+			return sseResponse([
+				'data: {"choices":[{"delta":{"content":"OK"}}]}\n\n',
+				'data: {"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}\n\n',
+				'data: [DONE]\n\n',
+			]);
+		});
+		const result = await streamChatCompletion(streamParams, messages, () => undefined);
+		expect(result.content).toBe('OK');
+		expect(result.usage?.totalTokens).toBe(15);
+		expect(bodies).toHaveLength(2);
+		expect((JSON.parse(bodies[0] ?? '{}') as Record<string, unknown>).stream_options).toBeDefined();
+		expect((JSON.parse(bodies[1] ?? '{}') as Record<string, unknown>).stream_options).toBeUndefined();
+	}, 15000);
+
+	it('HTTP 认证错误不触发回退', async () => {
+		stubFetch(async () => new Response(JSON.stringify({ error: { message: 'bad key' } }), { status: 401 }));
+		await expect(streamChatCompletion(streamParams, messages, () => undefined)).rejects.toThrow();
+		expect(requestUrlMock).not.toHaveBeenCalled();
+	});
+
+	it('已收到增量后的中途失败不回退（避免内容重复）', async () => {
+		stubFetch(async () => failingStreamResponse('data: {"choices":[{"delta":{"content":"部分"}}]}\n\n'));
+		await expect(streamChatCompletion(streamParams, messages, () => undefined)).rejects.toThrow();
+		expect(requestUrlMock).not.toHaveBeenCalled();
 	});
 });

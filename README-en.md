@@ -17,7 +17,10 @@ Paste a Bilibili video link or BV id and the plugin automatically fetches video 
 - Multi-part (multi-P) videos: when multiple parts are detected, switch parts in-page and re-summarize with one click; the `?p=N` parameter in the link selects that part automatically (a clear error is shown if the part does not exist)
 - Automatic subtitles (CC / AI subtitles) joined in chronological order as `[mm:ss] content` plain text; switch tracks in-page when multiple tracks exist
 - Long-subtitle chunking: key points distilled concurrently (3-way), then merged into the final summary to stay within model context
-- Streaming output: watch the summary as it is generated (falls back to a single response automatically if the provider doesn't support streaming; the connection is closed on streaming idle timeout)
+- Streaming output: watch the summary as it is generated (falls back to a single response automatically if the provider doesn't support streaming; the connection is closed on streaming idle timeout; falls back to a single request when streaming is blocked by cross-origin policy)
+- Video chapters (view points): the uploader-provided chapter timeline is fetched together with subtitles (no extra request) and provided to the model for the chapter notes section; omitted for videos without chapters
+- Raw transcript saving (optional): append a collapsed appendix to the note, or write a companion transcript .md file in the output folder for retrieval and further processing
+- Token usage tracking: the generated note records the tokens consumed (accumulated across distill segments; always available without streaming, and in streaming mode it depends on the provider returning usage)
 - Parameter compatibility: newer OpenAI reasoning models (o-series / gpt-5) automatically use `max_completion_tokens`
 - Danmaku-assisted summary (experimental, off by default): danmaku sampled evenly over time as supplementary viewer-reaction context
 - History: recent summaries derived from the vault (available across sessions); open a note or re-summarize with one click
@@ -67,6 +70,7 @@ The settings tab contains the following options (stored in local `data.json`, wh
 | Output folder | `AI总结` | Relative to the vault root, created automatically; empty = vault root |
 | Write frontmatter | on | Write video metadata at the top of the note |
 | Embed cover image | off | Embed the remote cover under the note title (loads online in reading view) |
+| Save raw transcript | off | Off / collapsed appendix in note / companion transcript file in output folder |
 | Note tags | empty | Comma-separated custom tags; empty = defaults based on the interface language (`ai-summary, bilibili, 视频笔记`) |
 | Auto save | on | Save to the vault automatically when the summary is ready |
 | Open note after save | on | Open the saved note in a new tab; always skipped during batch runs |

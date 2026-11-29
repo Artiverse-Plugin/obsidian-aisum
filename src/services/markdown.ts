@@ -116,13 +116,17 @@ function buildFrontmatter(
 	return lines.join('\n');
 }
 
-/** 组装完整 Markdown 内容；封面可选嵌入，字幕缺失等限制说明以引用块写入正文 */
+/**
+ * 组装完整 Markdown 内容；封面可选嵌入，字幕缺失等限制说明以引用块写入正文，
+ * 原始字幕在「笔记附录」模式下以折叠引用标注附在正文末尾。
+ */
 export function buildMarkdown(
 	meta: VideoMeta,
 	summary: string,
 	settings: AiSummarySettings,
 	notes: string[] = [],
 	preserve?: MarkdownPreserve,
+	transcript?: string,
 ): string {
 	// 最终标签集 = 设置标签 ∪ 更新时并入的旧笔记标签；frontmatter 与正文共用同一集合
 	const tags = [...new Set([...resolveSummaryTags(settings), ...(preserve?.extraTags ?? [])])];
@@ -139,9 +143,31 @@ export function buildMarkdown(
 	for (const note of notes) {
 		parts.push(`> ${t('notePrefix')}${note}`);
 	}
+	if (transcript?.trim() && settings.transcriptSaveMode === 'appendix') {
+		parts.push(buildTranscriptAppendix(transcript));
+	}
 	parts.push(`## ${t('tagsHeading')}`);
 	parts.push(tags.map((tag) => `#${tag}`).join(' '));
 	return `${parts.join('\n\n')}\n`;
+}
+
+/** 组装折叠字幕附录：引用标注内嵌代码块；围栏长度避开正文中的反引号连击（手动粘贴可能含 ``` 行） */
+function buildTranscriptAppendix(transcript: string): string {
+	let longestRun = 0;
+	for (const match of transcript.matchAll(/`+/g)) {
+		longestRun = Math.max(longestRun, match[0].length);
+	}
+	const fence = '`'.repeat(Math.max(3, longestRun + 1));
+	const lineCount = transcript.split('\n').filter((line) => line.trim()).length;
+	const lines = [
+		`## ${t('transcriptAppendixHeading')}`,
+		'',
+		`> [!quote]- ${t('transcriptAppendixLabel', { count: lineCount })}`,
+		`> ${fence}`,
+		...transcript.split('\n').map((line) => `> ${line}`),
+		`> ${fence}`,
+	];
+	return lines.join('\n');
 }
 
 /** 同视频总结文件的时间戳变体后缀（不含 base 后的连字符）：YYYYMMDD-HHmmss(-序号) */
@@ -210,6 +236,8 @@ export async function saveSummaryToFile(
 	await ensureFolder(app, dir);
 
 	const base = buildBaseName(result.meta);
+	// 字幕文本交由 buildMarkdown 按「原始字幕保存」设置决定是否写入附录；伴生文件模式在保存成功后由调用方另行写入
+	const transcript = result.subtitle.text;
 
 	// 检测同视频已有总结（vault 级），提供更新入口，避免重复笔记堆积
 	const existingFiles = await findExistingSummaries(app, result.meta, dir, base);
@@ -226,7 +254,7 @@ export async function saveSummaryToFile(
 		}
 		if (choice === 'cancel') return null;
 		if (choice === 'update') {
-			const content = buildMarkdown(result.meta, result.summary, settings, result.notes, buildPreserve(app, newest));
+			const content = buildMarkdown(result.meta, result.summary, settings, result.notes, buildPreserve(app, newest), transcript);
 			await app.vault.modify(newest, content);
 			return { path: normalizePath(newest.path), action: 'overwritten' };
 		}
@@ -273,6 +301,7 @@ export async function saveSummaryToFile(
 		settings,
 		result.notes,
 		existing instanceof TFile ? buildPreserve(app, existing) : undefined,
+		transcript,
 	);
 	if (existing instanceof TFile) {
 		await app.vault.modify(existing, content);
@@ -310,5 +339,44 @@ export async function saveAnkiCsv(
 		return path;
 	}
 	await app.vault.create(path, csv);
+	return path;
+}
+
+/** 组装伴生字幕文件内容：最小 frontmatter（便于反链与检索）+ 全文字幕（导出供单元测试） */
+export function buildTranscriptMarkdown(meta: VideoMeta, transcript: string): string {
+	const lines = [
+		'---',
+		`title: "${escapeYaml(`${meta.title} - ${t('transcriptFileTitleSuffix')}`)}"`,
+		`source: "${meta.source}"`,
+		...(meta.bvid ? [`bvid: "${escapeYaml(meta.bvid)}"`] : []),
+		`url: "${escapeYaml(meta.url)}"`,
+		`created: "${escapeYaml(formatDateTime(new Date()))}"`,
+		'---',
+		'',
+		`# ${meta.title} - ${t('transcriptFileTitleSuffix')}`,
+		'',
+		transcript.trim(),
+	];
+	return `${lines.join('\n')}\n`;
+}
+
+/** 保存伴生字幕 .md 文件（与总结同目录、同文件名主体；同名直接覆盖——字幕为可重新获取的派生数据） */
+export async function saveTranscriptFile(
+	app: App,
+	settings: AiSummarySettings,
+	meta: VideoMeta,
+	transcript: string,
+): Promise<string> {
+	const dir = normalizeOutputDir(settings.outputDir);
+	await ensureFolder(app, dir);
+	const base = buildBaseName(meta);
+	const path = dir ? `${normalizePath(dir)}/${base}-transcript.md` : `${base}-transcript.md`;
+	const existing = app.vault.getAbstractFileByPath(path);
+	const content = buildTranscriptMarkdown(meta, transcript);
+	if (existing instanceof TFile) {
+		await app.vault.modify(existing, content);
+		return path;
+	}
+	await app.vault.create(path, content);
 	return path;
 }

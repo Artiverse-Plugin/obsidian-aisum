@@ -1,9 +1,9 @@
 import { getLocale, t } from '../i18n';
-import type { AiSummarySettings, VideoMeta } from '../types';
+import type { AiSummarySettings, VideoChapter, VideoMeta } from '../types';
 import { DEFAULT_SETTINGS, DEFAULT_PROMPT_TEMPLATE_EN } from '../types';
 import { throwIfCancelled } from '../utils/net';
-import { formatDuration, formatUnixDate, renderTemplate } from '../utils/text';
-import { ChatParams, chatCompletion, completeOrStream, LlmError, toChatParams } from './openai-client';
+import { formatDuration, formatSubtitleTimestamp, formatUnixDate, renderTemplate } from '../utils/text';
+import { ChatParams, chatCompletion, completeOrStream, LlmError, toChatParams, TokenUsage } from './openai-client';
 
 /**
  * 解析生效的提示词模板：用户自定义优先；
@@ -29,6 +29,19 @@ export interface SummarizeOutcome {
 	summary: string;
 	chunked: boolean;
 	chunkCount: number;
+	/** 汇总后的用量统计；服务商未返回 usage 时为 null */
+	usage: TokenUsage | null;
+}
+
+/** 累加两段用量统计；任一缺失时取另一段（导出供单元测试） */
+export function addUsage(a: TokenUsage | null, b: TokenUsage | null): TokenUsage | null {
+	if (!a) return b;
+	if (!b) return a;
+	return {
+		promptTokens: a.promptTokens + b.promptTokens,
+		completionTokens: a.completionTokens + b.completionTokens,
+		totalTokens: a.totalTokens + b.totalTokens,
+	};
 }
 
 /** 总结任务的可选参数 */
@@ -39,6 +52,8 @@ export interface SummarizeOptions {
 	onDelta?: (delta: string) => void;
 	/** 弹幕采样文本，作为补充材料拼入提示词 */
 	danmaku?: string;
+	/** UP 主标注的视频章节；提供时拼入提示词作为「章节要点」参考 */
+	chapters?: VideoChapter[];
 }
 
 /** 按行边界将字幕文本切分为不超过 limit 字符的块 */
@@ -60,7 +75,7 @@ export function splitTranscript(text: string, limit = CHUNK_CHAR_LIMIT): string[
 	return chunks;
 }
 
-/** 逐块提炼字幕要点：受限并发执行，保持分块顺序 */
+/** 逐块提炼字幕要点：受限并发执行，保持分块顺序；同时汇总各块用量 */
 async function distillChunks(
 	params: ChatParams,
 	meta: VideoMeta,
@@ -68,11 +83,12 @@ async function distillChunks(
 	chunks: string[],
 	onProgress?: (progress: SummarizeProgress) => void,
 	signal?: AbortSignal,
-): Promise<string[]> {
+): Promise<{ partials: string[]; usage: TokenUsage | null }> {
 	const total = chunks.length;
 	const partials: string[] = new Array<string>(total).fill('');
 	let nextIndex = 0;
 	let completed = 0;
+	let usage: TokenUsage | null = null;
 
 	const runWorker = async (): Promise<void> => {
 		for (;;) {
@@ -93,11 +109,13 @@ async function distillChunks(
 				language,
 				chunk,
 			});
-			partials[index] = await chatCompletion(
+			const result = await chatCompletion(
 				params,
 				[{ role: 'system', content: t('llmSystemDistill') }, { role: 'user', content: user }],
 				signal,
 			);
+			partials[index] = result.content;
+			usage = addUsage(usage, result.usage);
 			completed++;
 			onProgress?.({ current: completed, total });
 		}
@@ -105,12 +123,12 @@ async function distillChunks(
 
 	const workerCount = Math.min(DISTILL_CONCURRENCY, total);
 	await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
-	return partials;
+	return { partials, usage };
 }
 
 /**
  * 生成视频总结。短字幕直接套用提示词模板；长字幕先并发逐块提炼要点，再用模板汇总，
- * 避免超出模型上下文。弹幕（如提供）作为补充材料拼入最终提示词。
+ * 避免超出模型上下文。弹幕与视频章节（如提供）作为补充材料拼入最终提示词。
  */
 export async function summarizeVideo(
 	settings: AiSummarySettings,
@@ -118,7 +136,7 @@ export async function summarizeVideo(
 	subtitleText: string,
 	options: SummarizeOptions = {},
 ): Promise<SummarizeOutcome> {
-	const { onProgress, signal, onDelta, danmaku } = options;
+	const { onProgress, signal, onDelta, danmaku, chapters } = options;
 	const trimmed = subtitleText.trim();
 	if (!trimmed) throw new LlmError(t('errSubtitleEmptyLlm'));
 	const params = toChatParams(settings);
@@ -138,36 +156,49 @@ export async function summarizeVideo(
 	const danmakuBlock = danmaku?.trim()
 		? `\n\n${t('danmakuSectionHeader')}\n${danmaku.trim()}`
 		: '';
+	const chaptersBlock = chapters?.length
+		? `\n\n${t('chaptersSectionHeader')}\n${chapters
+				.map(
+					(chapter) =>
+						`[${formatSubtitleTimestamp(chapter.from)}-${formatSubtitleTimestamp(chapter.to)}] ${chapter.content}`,
+				)
+				.join('\n')}`
+		: '';
 
 	const chunks = splitTranscript(trimmed);
 	if (chunks.length <= 1) {
 		onProgress?.({ current: 1, total: 1 });
 		const user = renderTemplate(resolvePromptTemplate(settings), {
 			...baseVars,
-			subtitle: `${trimmed}${danmakuBlock}`,
+			subtitle: `${trimmed}${chaptersBlock}${danmakuBlock}`,
 		});
-		const summary = await completeOrStream(
+		const result = await completeOrStream(
 			params,
 			[{ role: 'system', content: system }, { role: 'user', content: user }],
 			onDelta,
 			signal,
 		);
-		return { summary, chunked: false, chunkCount: 1 };
+		return { summary: result.content, chunked: false, chunkCount: 1, usage: result.usage };
 	}
 
-	const partials = await distillChunks(params, meta, language, chunks, onProgress, signal);
-	const merged = partials.filter((p) => p.trim()).join('\n\n');
+	const distill = await distillChunks(params, meta, language, chunks, onProgress, signal);
+	const merged = distill.partials.filter((p) => p.trim()).join('\n\n');
 	if (!merged.trim()) throw new LlmError(t('errDistillEmpty'));
 
 	throwIfCancelled(signal);
 	onProgress?.({ current: chunks.length + 1, total: chunks.length + 1 });
-	const finalSubtitle = `${t('llmChunkedPrefix')}\n\n${merged}${danmakuBlock}`;
+	const finalSubtitle = `${t('llmChunkedPrefix')}\n\n${merged}${chaptersBlock}${danmakuBlock}`;
 	const user = renderTemplate(resolvePromptTemplate(settings), { ...baseVars, subtitle: finalSubtitle });
-	const summary = await completeOrStream(
+	const result = await completeOrStream(
 		params,
 		[{ role: 'system', content: system }, { role: 'user', content: user }],
 		onDelta,
 		signal,
 	);
-	return { summary, chunked: true, chunkCount: chunks.length };
+	return {
+		summary: result.content,
+		chunked: true,
+		chunkCount: chunks.length,
+		usage: addUsage(distill.usage, result.usage),
+	};
 }

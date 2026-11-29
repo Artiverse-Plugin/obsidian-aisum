@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildMarkdown, matchExistingSummaryNames, resolveSummaryTags } from './markdown';
+import { buildMarkdown, buildTranscriptMarkdown, matchExistingSummaryNames, resolveSummaryTags } from './markdown';
 import { DEFAULT_SETTINGS } from '../types';
 import type { AiSummarySettings, VideoMeta } from '../types';
 
@@ -67,6 +67,44 @@ describe('buildMarkdown', () => {
 			writeFrontmatter: false,
 		});
 		expect(md).not.toContain('![');
+	});
+});
+
+describe('buildMarkdown 字幕附录', () => {
+	const transcript = '[00:00] 第一句\n[00:05] 第二句';
+	it('附录模式：折叠引用标注内嵌字幕全文，且位于标签区之前', () => {
+		const md = buildMarkdown(meta, '正文', { ...settings, transcriptSaveMode: 'appendix' }, [], undefined, transcript);
+		expect(md).toContain('## 原始字幕');
+		expect(md).toContain('> [!quote]- 字幕全文（共 2 行，点击展开）');
+		expect(md).toContain('> [00:05] 第二句');
+		expect(md.indexOf('原始字幕')).toBeLessThan(md.indexOf('## 标签'));
+	});
+	it('关闭模式与未传字幕时不含附录', () => {
+		const mdOff = buildMarkdown(meta, '正文', { ...settings, transcriptSaveMode: 'off' }, [], undefined, transcript);
+		expect(mdOff).not.toContain('原始字幕');
+		const mdNone = buildMarkdown(meta, '正文', { ...settings, transcriptSaveMode: 'appendix' });
+		expect(mdNone).not.toContain('原始字幕');
+	});
+	it('字幕含 ``` 行时使用更长的围栏避免破坏结构', () => {
+		const md = buildMarkdown(
+			meta,
+			'正文',
+			{ ...settings, transcriptSaveMode: 'appendix' },
+			[],
+			undefined,
+			'[00:00] 前\n```\n[00:05] 后',
+		);
+		expect(md).toContain('> ````');
+	});
+});
+
+describe('buildTranscriptMarkdown', () => {
+	it('生成带最小 frontmatter 的伴生字幕文件', () => {
+		const md = buildTranscriptMarkdown(meta, '[00:00] 第一句\n');
+		expect(md).toContain('title: "测试视频 - 字幕"');
+		expect(md).toContain('bvid: "BV1abcDEFghi"');
+		expect(md).toContain('# 测试视频 - 字幕');
+		expect(md).toContain('[00:00] 第一句');
 	});
 });
 

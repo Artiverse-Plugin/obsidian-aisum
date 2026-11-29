@@ -36,4 +36,10 @@ describe('migrateSettings', () => {
 		expect(settings.maxTokens).toBe(4096);
 		expect(settings.timeoutSeconds).toBe(120);
 	});
+	it('transcriptSaveMode 未知值回退为默认，合法值保留', () => {
+		const fallback = migrateSettings({ transcriptSaveMode: 'unknown' }, 4);
+		expect(fallback.transcriptSaveMode).toBe('off');
+		const valid = migrateSettings({ transcriptSaveMode: 'file' }, 4);
+		expect(valid.transcriptSaveMode).toBe('file');
+	});
 });

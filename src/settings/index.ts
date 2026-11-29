@@ -6,7 +6,7 @@ import { checkCookieLogin } from '../services/bilibili';
 import { resolvePromptTemplate } from '../services/llm';
 import { testConnection, toChatParams } from '../services/openai-client';
 import { DEFAULT_SETTINGS } from '../types';
-import type { ConflictStrategy, ProviderProfile } from '../types';
+import type { ConflictStrategy, ProviderProfile, TranscriptSaveMode } from '../types';
 import { describeError } from '../utils/text';
 import { addValidatedSetting, numberValidator, toNumberOrNull } from './helpers';
 
@@ -302,6 +302,21 @@ export class AiSummarySettingTab extends PluginSettingTab {
 				await this.plugin.saveSettings();
 			},
 		});
+
+		new Setting(containerEl)
+			.setName(t('settingsTranscript'))
+			.setDesc(t('settingsTranscriptDesc'))
+			.addDropdown((dropdown) =>
+				dropdown
+					.addOption('off', t('transcriptOff'))
+					.addOption('appendix', t('transcriptAppendix'))
+					.addOption('file', t('transcriptFile'))
+					.setValue(settings.transcriptSaveMode)
+					.onChange(async (value) => {
+						this.plugin.settings.transcriptSaveMode = value as TranscriptSaveMode;
+						await this.plugin.saveSettings();
+					}),
+			);
 
 		new Setting(containerEl)
 			.setName(t('settingsAutoSave'))

@@ -3,6 +3,19 @@ import type { Locale } from './i18n/locale';
 /** 文件冲突策略：追加时间戳 / 覆盖 / 询问 */
 export type ConflictStrategy = 'timestamp' | 'overwrite' | 'ask';
 
+/** 原始字幕保存方式：不保存 / 笔记末尾折叠附录 / 输出目录伴生 .md 文件 */
+export type TranscriptSaveMode = 'off' | 'appendix' | 'file';
+
+/** Bilibili 视频看点（UP 主标注的章节时间轴），用于辅助「章节要点」对齐 */
+export interface VideoChapter {
+	/** 起始秒（可能带小数） */
+	from: number;
+	/** 结束秒 */
+	to: number;
+	/** 章节标题 */
+	content: string;
+}
+
 /** 默认提示词模板：占位符在运行时替换为实际内容 */
 export const DEFAULT_PROMPT_TEMPLATE = `你是一名专业的视频内容总结助手。请严格基于下方提供的视频元数据与字幕内容进行总结：
 - 不要编造字幕中不存在的信息；信息不足时，在对应部分标注"（字幕中未提及）"。
@@ -76,6 +89,8 @@ export interface AiSummarySettings {
 	writeFrontmatter: boolean;
 	/** 同名文件冲突策略 */
 	conflictStrategy: ConflictStrategy;
+	/** 原始字幕保存方式：不保存 / 笔记附录 / 伴生文件 */
+	transcriptSaveMode: TranscriptSaveMode;
 	/** 总结完成后自动保存到 Vault */
 	autoSave: boolean;
 	/** 保存成功后自动在新标签页打开笔记；批量总结期间始终不打开，避免刷屏标签页 */
@@ -185,6 +200,7 @@ export const DEFAULT_SETTINGS: AiSummarySettings = {
 	subtitleLangPrefs: 'zh-CN, ai-zh, en',
 	writeFrontmatter: true,
 	conflictStrategy: 'timestamp',
+	transcriptSaveMode: 'off',
 	autoSave: true,
 	openNoteAfterSave: true,
 	bilibiliCookie: '',

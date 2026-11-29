@@ -1,6 +1,9 @@
 import { getLocale } from '../i18n';
 import { DEFAULT_SETTINGS } from '../types';
-import type { AiSummarySettings, ProviderProfile } from '../types';
+import type { AiSummarySettings, ProviderProfile, TranscriptSaveMode } from '../types';
+
+/** transcriptSaveMode 的合法取值；存储中出现未知值时回退为默认 */
+const TRANSCRIPT_MODES: readonly TranscriptSaveMode[] = ['off', 'appendix', 'file'];
 
 /**
  * 迁移旧版本设置数据到当前结构，并在每次加载时强制执行结构不变量。
@@ -21,6 +24,10 @@ export function migrateSettings(stored: Record<string, unknown>, fromVersion: nu
 		settings.timeoutSeconds = DEFAULT_SETTINGS.timeoutSeconds;
 	}
 	if (settings.uiLanguage !== 'en') settings.uiLanguage = 'zh';
+	// 字幕保存方式规范化：未知值回退为默认
+	if (!TRANSCRIPT_MODES.includes(settings.transcriptSaveMode)) {
+		settings.transcriptSaveMode = DEFAULT_SETTINGS.transcriptSaveMode;
+	}
 	migrateProviders(settings);
 	return settings;
 }

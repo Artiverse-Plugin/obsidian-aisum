@@ -54,6 +54,7 @@ export const zh = {
 	noticeSavedTemplate: 'AI 总结已保存到 {{path}}',
 	noticeSaveCancelled: '已取消保存',
 	chunkedNote: '字幕较长（共 {{count}} 段），已分段提炼要点后汇总生成。',
+	usageNote: '本次生成消耗 tokens：输入 {{prompt}} / 输出 {{completion}}，合计 {{total}}',
 	errPageNoSubtitle: '该分P没有可用字幕（可能尚未生成 CC/AI 字幕）',
 
 	// 批量总结
@@ -68,6 +69,7 @@ export const zh = {
 	// 弹幕
 	statusDanmaku: '获取弹幕…',
 	danmakuSectionHeader: '【以下是观众弹幕采样，仅作为观众反应的补充参考，不要当作视频内容或字幕】',
+	chaptersSectionHeader: '【以下是 UP 主标注的视频章节时间轴，可在「章节要点」中直接对齐使用；与字幕内容冲突时以字幕为准】',
 	danmakuFailedNote: '弹幕获取失败，本次总结未包含弹幕信息。',
 	errDanmakuRequest: '弹幕获取失败',
 	errDanmakuEmpty: '弹幕内容为空（接口结构可能已变更，或视频没有弹幕）',
@@ -137,6 +139,10 @@ export const zh = {
 
 	// 保存与笔记
 	notePrefix: '注意：',
+	transcriptAppendixHeading: '原始字幕',
+	transcriptAppendixLabel: '字幕全文（共 {{count}} 行，点击展开）',
+	transcriptFileTitleSuffix: '字幕',
+	noticeTranscriptFail: '字幕文件保存失败：',
 	tagsHeading: '标签',
 	coverAlt: '封面',
 	errFolderOccupied: '输出目录路径被同名文件占用：{{path}}',
@@ -243,6 +249,11 @@ export const zh = {
 	conflictOverwrite: '覆盖',
 	conflictTimestamp: '追加时间戳',
 	conflictAsk: '询问',
+	settingsTranscript: '原始字幕保存',
+	settingsTranscriptDesc: '总结保存时如何处置原始字幕文本：不保存 / 作为折叠附录写入笔记 / 在输出目录生成伴生字幕文件',
+	transcriptOff: '不保存',
+	transcriptAppendix: '笔记附录（折叠）',
+	transcriptFile: '伴生字幕文件',
 	settingsBilibili: 'Bilibili',
 	settingsCookie: 'Bilibili cookie（可选）',
 	settingsCookieDesc:

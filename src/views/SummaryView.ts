@@ -13,7 +13,7 @@ import {
 import { fetchDanmaku } from '../services/danmaku';
 import { summarizeVideo } from '../services/llm';
 import { getConfigError, toChatParams } from '../services/openai-client';
-import { saveAnkiCsv, saveSummaryToFile } from '../services/markdown';
+import { saveAnkiCsv, saveSummaryToFile, saveTranscriptFile } from '../services/markdown';
 import type { ExistingSummaryChoice, SaveOutcome } from '../services/markdown';
 import { resolveBatchBvids, runBatchQueue } from '../services/queue';
 import { getRecentSummaries } from '../services/history';
@@ -24,6 +24,7 @@ import type {
 	SummaryResult,
 	SummaryStage,
 	SubtitleTrack,
+	VideoChapter,
 	VideoMeta,
 	VideoPage,
 } from '../types';
@@ -79,6 +80,8 @@ export class SummaryView extends ItemView {
 	private activePageCid: number | null = null;
 	/** 当前视频的弹幕采样文本（禁用或获取失败时为 null） */
 	private danmakuText: string | null = null;
+	/** 当前分P的视频看点（UP 主标注章节）；随获取更新，供「章节要点」对齐 */
+	private chapters: VideoChapter[] = [];
 	/** 当前批量的队列状态（批量进行与结束后展示，可重试失败项） */
 	private queueItems: QueueItem[] = [];
 	/** 「应用到全部」策略：批量中首次选择后不再询问；新任务开始时重置 */
@@ -209,6 +212,24 @@ export class SummaryView extends ItemView {
 		};
 	}
 
+	/** 统一任务外壳：接管取消控制器、忙碌态与错误处理；fn 通过 signal 感知取消 */
+	private async runTask(fn: (signal: AbortSignal) => Promise<void>): Promise<void> {
+		const controller = new AbortController();
+		this.abortController = controller;
+		this.setBusy(true);
+		this.clearError();
+		this.dom.saveButtonEl.disabled = true;
+		try {
+			await fn(controller.signal);
+		} catch (error) {
+			this.handleTaskError(error);
+		} finally {
+			this.setBusy(false);
+			this.abortController = null;
+			this.dom.saveButtonEl.disabled = !this.lastResult;
+		}
+	}
+
 	/** 主流程：视频链接（支持多链接批量）/ 手动转写 → AI 总结 →（自动）保存 */
 	private async run(): Promise<void> {
 		const settings = this.plugin.settings;
@@ -219,59 +240,51 @@ export class SummaryView extends ItemView {
 			return;
 		}
 
-		const controller = new AbortController();
-		this.abortController = controller;
-		this.setBusy(true);
+		// 新任务的起始状态：清空上次结果与队列，隐藏上一轮的元数据与预览
 		this.lastResult = null;
 		this.danmakuText = null;
+		this.chapters = [];
 		this.existingSummaryPolicy = null;
 		this.isBatchRun = false;
 		this.queueItems = [];
 		this.queuePanel.render(this.queueItems);
-		this.clearError();
 		this.dom.metaEl.hide();
 		this.dom.metaEl.empty();
 		this.dom.previewEl.hide();
 		this.dom.previewEl.empty();
-		this.dom.saveButtonEl.disabled = true;
 		this.dom.ankiButtonEl.disabled = true;
 		const notes: string[] = [];
 
-		try {
+		await this.runTask(async (signal) => {
 			if (this.manualMode) {
-				await this.runManual(controller, notes);
-			} else {
-				const input = this.dom.inputEl.value.trim();
-				if (!input) {
-					this.showError(t('errEmptyInput'));
-					this.setStatus('error', t('errEmptyInputStatus'));
-					return;
-				}
-				this.setStatus('parse');
-				// 提取全部候选（BV 号 / 短链）并展开去重；多于一个时进入批量模式
-				const bvids = await resolveBatchBvids(input, controller.signal);
-				if (bvids.length > 1) {
-					this.isBatchRun = true;
-					this.queueItems = bvids.map((bvid) => ({ bvid, status: 'pending' as const }));
-					this.queuePanel.render(this.queueItems);
-					await this.runBatch(bvids, controller.signal);
-				} else {
-					const bvid = bvids[0] ?? input;
-					// 单视频流程保留 URL 中的 ?p=N 分P意图；批量流程按 BV 号组织队列，不解析分P
-					const pageNumber = parsePageParam(input) ?? undefined;
-					await this.runSingle(bvid, notes, controller.signal, pageNumber);
-				}
+				await this.runManual(signal, notes);
+				return;
 			}
-		} catch (error) {
-			this.handleTaskError(error);
-		} finally {
-			this.setBusy(false);
-			this.abortController = null;
-		}
+			const input = this.dom.inputEl.value.trim();
+			if (!input) {
+				this.showError(t('errEmptyInput'));
+				this.setStatus('error', t('errEmptyInputStatus'));
+				return;
+			}
+			this.setStatus('parse');
+			// 提取全部候选（BV 号 / 短链）并展开去重；多于一个时进入批量模式
+			const bvids = await resolveBatchBvids(input, signal);
+			if (bvids.length > 1) {
+				this.isBatchRun = true;
+				this.queueItems = bvids.map((bvid) => ({ bvid, status: 'pending' as const }));
+				this.queuePanel.render(this.queueItems);
+				await this.runBatch(bvids, signal);
+			} else {
+				const bvid = bvids[0] ?? input;
+				// 单视频流程保留 URL 中的 ?p=N 分P意图；批量流程按 BV 号组织队列，不解析分P
+				const pageNumber = parsePageParam(input) ?? undefined;
+				await this.runSingle(bvid, notes, signal, pageNumber);
+			}
+		});
 	}
 
 	/** 手动转写流程：跳过 Bilibili 抓取，直接对粘贴的文本生成总结 */
-	private async runManual(controller: AbortController, notes: string[]): Promise<void> {
+	private async runManual(signal: AbortSignal, notes: string[]): Promise<void> {
 		const transcript = this.dom.transcriptEl.value.trim();
 		if (!transcript) {
 			this.showError(t('errEmptyTranscript'));
@@ -297,13 +310,13 @@ export class SummaryView extends ItemView {
 		};
 		this.setStatus('summarize');
 		this.renderMeta(meta, subtitle, [], [], null);
-		await this.summarizeAndFinish(meta, subtitle, notes, controller.signal);
+		await this.summarizeAndFinish(meta, subtitle, notes, signal);
 	}
 
 	/** 单视频全流程；pageNumber 为输入 URL 中 ?p= 指定的分P */
 	private async runSingle(bvid: string, notes: string[], signal?: AbortSignal, pageNumber?: number): Promise<void> {
 		const settings = this.plugin.settings;
-		const { resource, subtitle, tracks } = await fetchResourceByBvid(
+		const { resource, subtitle, tracks, chapters } = await fetchResourceByBvid(
 			bvid,
 			settings.bilibiliCookie,
 			settings.subtitleLangPrefs,
@@ -312,6 +325,7 @@ export class SummaryView extends ItemView {
 			pageNumber,
 		);
 		this.tracks = tracks;
+		this.chapters = chapters;
 		this.pages = resource.pages;
 		this.activePageCid = resource.cid;
 		this.renderMeta(resource.meta, subtitle, tracks, resource.pages, resource.cid);
@@ -361,7 +375,7 @@ export class SummaryView extends ItemView {
 	private async runBatchItem(bvid: string, progress: string | undefined, signal?: AbortSignal): Promise<void> {
 		const settings = this.plugin.settings;
 		const notes: string[] = [];
-		const { resource, subtitle, tracks } = await fetchResourceByBvid(
+		const { resource, subtitle, tracks, chapters } = await fetchResourceByBvid(
 			bvid,
 			settings.bilibiliCookie,
 			settings.subtitleLangPrefs,
@@ -369,6 +383,7 @@ export class SummaryView extends ItemView {
 			signal,
 		);
 		this.tracks = tracks;
+		this.chapters = chapters;
 		this.pages = resource.pages;
 		this.activePageCid = resource.cid;
 		this.setQueueItem(bvid, { title: resource.meta.title });
@@ -389,24 +404,17 @@ export class SummaryView extends ItemView {
 	/** 重试批量中失败的一项（「应用到全部」策略同样生效） */
 	private async retryQueueItem(bvid: string): Promise<void> {
 		if (this.running) return;
-		const controller = new AbortController();
-		this.abortController = controller;
-		this.setBusy(true);
-		this.clearError();
-		this.dom.saveButtonEl.disabled = true;
-		try {
-			this.setQueueItem(bvid, { status: 'running' });
-			await this.runBatchItem(bvid, undefined, controller.signal);
-			this.setQueueItem(bvid, { status: 'done' });
-			this.setStatus('success', t('statusDoneFull'));
-		} catch (error) {
-			this.setQueueItem(bvid, { status: 'failed', message: describeError(error) });
-			this.handleTaskError(error);
-		} finally {
-			this.setBusy(false);
-			this.abortController = null;
-			this.dom.saveButtonEl.disabled = !this.lastResult;
-		}
+		await this.runTask(async (signal) => {
+			try {
+				this.setQueueItem(bvid, { status: 'running' });
+				await this.runBatchItem(bvid, undefined, signal);
+				this.setQueueItem(bvid, { status: 'done' });
+				this.setStatus('success', t('statusDoneFull'));
+			} catch (error) {
+				this.setQueueItem(bvid, { status: 'failed', message: describeError(error) });
+				throw error;
+			}
+		});
 	}
 
 	/** 按设置拉取弹幕采样；失败只追加提示，不中断总结流程 */
@@ -433,22 +441,16 @@ export class SummaryView extends ItemView {
 		this.metaCard.render(meta, subtitle, tracks, pages, activePageCid);
 	}
 
-	/** 切换分P：重新获取该分P的字幕轨道并重新总结 */
+	/** 切换分P：重新获取该分P的字幕轨道与看点并重新总结 */
 	private async switchPage(page: VideoPage): Promise<void> {
 		if (this.running || !this.lastResult) return;
 		if (page.cid === this.activePageCid) return;
 		const meta = this.lastResult.meta;
 		const settings = this.plugin.settings;
 		const notes: string[] = [];
-		const controller = new AbortController();
-		this.abortController = controller;
-		this.setBusy(true);
-		this.clearError();
-		this.dom.saveButtonEl.disabled = true;
-
-		try {
+		await this.runTask(async (signal) => {
 			this.setStatus('subtitle');
-			const tracks = await fetchSubtitleTracks(meta.bvid, page.cid, settings.bilibiliCookie, controller.signal);
+			const { tracks, chapters } = await fetchSubtitleTracks(meta.bvid, page.cid, settings.bilibiliCookie, signal);
 			if (tracks.length === 0) {
 				throw new BilibiliError(t('errPageNoSubtitle'));
 			}
@@ -457,44 +459,27 @@ export class SummaryView extends ItemView {
 				throw new BilibiliError(t('errTrackPick'));
 			}
 			this.tracks = tracks;
+			this.chapters = chapters;
 			this.activePageCid = page.cid;
-			const subtitle = await fetchSubtitleContent(picked, controller.signal);
+			const subtitle = await fetchSubtitleContent(picked, signal);
 			this.renderMeta(meta, subtitle, tracks, this.pages, this.activePageCid);
-			await this.fetchDanmakuFor(page.cid, notes, controller.signal);
-			await this.summarizeAndFinish(meta, subtitle, notes, controller.signal);
-		} catch (error) {
-			this.handleTaskError(error);
-		} finally {
-			this.setBusy(false);
-			this.abortController = null;
-			this.dom.saveButtonEl.disabled = !this.lastResult;
-		}
+			await this.fetchDanmakuFor(page.cid, notes, signal);
+			await this.summarizeAndFinish(meta, subtitle, notes, signal);
+		});
 	}
 
-	/** 切换字幕轨道：复用已获取的元数据，重新下载字幕并重新总结 */
+	/** 切换字幕轨道：复用已获取的元数据与看点，重新下载字幕并重新总结 */
 	private async switchTrack(track: SubtitleTrack): Promise<void> {
 		if (this.running || !this.lastResult) return;
 		if (track.lan === this.lastResult.subtitle.trackLan) return;
 		const meta = this.lastResult.meta;
 		const notes: string[] = [];
-		const controller = new AbortController();
-		this.abortController = controller;
-		this.setBusy(true);
-		this.clearError();
-		this.dom.saveButtonEl.disabled = true;
-
-		try {
+		await this.runTask(async (signal) => {
 			this.setStatus('subtitle');
-			const subtitle = await fetchSubtitleContent(track, controller.signal);
+			const subtitle = await fetchSubtitleContent(track, signal);
 			this.renderMeta(meta, subtitle, this.tracks, this.pages, this.activePageCid);
-			await this.summarizeAndFinish(meta, subtitle, notes, controller.signal);
-		} catch (error) {
-			this.handleTaskError(error);
-		} finally {
-			this.setBusy(false);
-			this.abortController = null;
-			this.dom.saveButtonEl.disabled = !this.lastResult;
-		}
+			await this.summarizeAndFinish(meta, subtitle, notes, signal);
+		});
 	}
 
 	/**
@@ -521,9 +506,19 @@ export class SummaryView extends ItemView {
 			signal,
 			onDelta: settings.streamOutput ? this.createStreamHandler() : undefined,
 			danmaku: this.danmakuText ?? undefined,
+			chapters: this.chapters,
 		});
 		if (outcome.chunked) {
 			notes.push(t('chunkedNote', { count: outcome.chunkCount }));
+		}
+		if (outcome.usage) {
+			notes.push(
+				t('usageNote', {
+					prompt: outcome.usage.promptTokens,
+					completion: outcome.usage.completionTokens,
+					total: outcome.usage.totalTokens,
+				}),
+			);
 		}
 
 		this.lastResult = {
@@ -582,6 +577,19 @@ export class SummaryView extends ItemView {
 			}
 			this.setStatus('success', t('statusSavedTemplate', { path: outcome.path }));
 			new Notice(t('noticeSavedTemplate', { path: outcome.path }));
+			// 伴生字幕文件：设置为「伴生字幕文件」时随保存写入；失败不影响总结保存本身
+			if (this.plugin.settings.transcriptSaveMode === 'file' && this.lastResult.subtitle.text.trim()) {
+				try {
+					await saveTranscriptFile(
+						this.app,
+						this.plugin.settings,
+						this.lastResult.meta,
+						this.lastResult.subtitle.text,
+					);
+				} catch (error) {
+					new Notice(`${t('noticeTranscriptFail')}${describeError(error)}`, 8000);
+				}
+			}
 			const file = this.app.vault.getAbstractFileByPath(outcome.path);
 			// 批量条目（openNote: false）始终静默；其余按「保存后打开笔记」设置决定
 			if (file instanceof TFile && (options.openNote ?? true) && this.plugin.settings.openNoteAfterSave) {

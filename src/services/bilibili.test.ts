@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	applyRequestedPage,
+	extractChapters,
 	extractJsonAfterMarker,
 	mapApiError,
 	parseB23Code,
@@ -88,6 +89,34 @@ describe('applyRequestedPage', () => {
 		const single = toVideoMeta({ title: 'T', cid: 7 }, 'BV1abcDEFghi');
 		if (!single) throw new Error('fixture 解析失败');
 		expect(() => applyRequestedPage(single, 2)).toThrow(/P2/);
+	});
+});
+
+describe('extractChapters', () => {
+	it('提取合法看点条目', () => {
+		const chapters = extractChapters({
+			view_points: [
+				{ from: 0, to: 30, content: '开场' },
+				{ from: 30.5, to: 60, content: '正文' },
+			],
+		});
+		expect(chapters).toEqual([
+			{ from: 0, to: 30, content: '开场' },
+			{ from: 30.5, to: 60, content: '正文' },
+		]);
+	});
+	it('缺失标题或非法时间的条目跳过；无字段/空数据返回空数组', () => {
+		expect(
+			extractChapters({
+				view_points: [
+					{ from: 10, to: 5, content: '时间倒置' },
+					{ from: 0, to: 10, content: '  ' },
+					{ content: '缺时间' },
+				],
+			}),
+		).toEqual([]);
+		expect(extractChapters({})).toEqual([]);
+		expect(extractChapters(null)).toEqual([]);
 	});
 });
 

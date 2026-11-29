@@ -1,6 +1,6 @@
 import { requestUrl } from 'obsidian';
 import { t } from '../i18n';
-import type { SubtitleResult, SubtitleTrack, VideoMeta, VideoPage } from '../types';
+import type { SubtitleResult, SubtitleTrack, VideoChapter, VideoMeta, VideoPage } from '../types';
 import { asArray, asNumber, asRecord, asString, pick, safeParseJson } from '../utils/json';
 import { CancelledError, throwIfCancelled, withCancellation, withRetry } from '../utils/net';
 import { describeError, formatSubtitleTimestamp } from '../utils/text';
@@ -293,13 +293,30 @@ export async function fetchVideoResource(bvid: string, cookie: string, signal?: 
 	}
 }
 
-/** 通过 x/player/v2 接口获取字幕轨道列表 */
+/**
+ * 从接口数据中提取视频看点（UP 主标注的章节时间轴）；
+ * 字段缺失、结构变更或条目不完整时返回空数组，调用方据此省略章节材料（导出供单元测试）。
+ */
+export function extractChapters(data: unknown): VideoChapter[] {
+	const chapters: VideoChapter[] = [];
+	for (const raw of asArray(pick(data, 'view_points'))) {
+		const record = asRecord(raw);
+		const from = asNumber(record?.from);
+		const to = asNumber(record?.to);
+		const content = asString(record?.content).trim();
+		if (!content || from < 0 || to <= from) continue;
+		chapters.push({ from, to, content });
+	}
+	return chapters;
+}
+
+/** 通过 x/player/v2 接口获取字幕轨道列表与视频看点（同一响应，无额外请求） */
 export async function fetchSubtitleTracks(
 	bvid: string,
 	cid: number,
 	cookie: string,
 	signal?: AbortSignal,
-): Promise<SubtitleTrack[]> {
+): Promise<{ tracks: SubtitleTrack[]; chapters: VideoChapter[] }> {
 	const envelope = await getApiEnvelope(
 		`https://api.bilibili.com/x/player/v2?bvid=${bvid}&cid=${cid}`,
 		cookie,
@@ -319,7 +336,7 @@ export async function fetchSubtitleTracks(
 			isAi: lan.startsWith('ai'),
 		});
 	}
-	return tracks;
+	return { tracks, chapters: extractChapters(envelope.data) };
 }
 
 /** 按设置中的语言优先级挑选字幕轨道；无匹配时回退到第一条可用轨道 */
@@ -392,7 +409,7 @@ export async function fetchBilibiliResource(
 	langPrefs: string,
 	onStage?: (stage: 'parse' | 'metadata' | 'subtitle') => void,
 	signal?: AbortSignal,
-): Promise<{ resource: VideoResource; subtitle: SubtitleResult; tracks: SubtitleTrack[] }> {
+): Promise<{ resource: VideoResource; subtitle: SubtitleResult; tracks: SubtitleTrack[]; chapters: VideoChapter[] }> {
 	onStage?.('parse');
 	const bvid = await resolveBvid(input, signal);
 	return fetchResourceByBvid(bvid, cookie, langPrefs, onStage, signal, parsePageParam(input) ?? undefined);
@@ -412,7 +429,7 @@ export function applyRequestedPage(resource: VideoResource, pageNumber?: number)
 }
 
 /**
- * 按 BV 号获取视频 + 字幕轨道列表 + 选定字幕内容（批量/单视频共用）。
+ * 按 BV 号获取视频 + 字幕轨道列表 + 选定字幕内容 + 视频看点（批量/单视频共用）。
  * pageNumber 为输入 URL 中 ?p= 指定的分P（仅单视频流程传入；批量队列按 BV 号组织，始终取 P1）。
  */
 export async function fetchResourceByBvid(
@@ -422,14 +439,14 @@ export async function fetchResourceByBvid(
 	onStage?: (stage: 'metadata' | 'subtitle') => void,
 	signal?: AbortSignal,
 	pageNumber?: number,
-): Promise<{ resource: VideoResource; subtitle: SubtitleResult; tracks: SubtitleTrack[] }> {
+): Promise<{ resource: VideoResource; subtitle: SubtitleResult; tracks: SubtitleTrack[]; chapters: VideoChapter[] }> {
 	onStage?.('metadata');
 	const fetched = await fetchVideoResource(bvid, cookie, signal);
 	const resource = applyRequestedPage(fetched, pageNumber);
 
 	onStage?.('subtitle');
 	throwIfCancelled(signal);
-	const tracks = await fetchSubtitleTracks(resource.meta.bvid, resource.cid, cookie, signal);
+	const { tracks, chapters } = await fetchSubtitleTracks(resource.meta.bvid, resource.cid, cookie, signal);
 	if (tracks.length === 0) {
 		throw new BilibiliError(t('errNoSubtitle'));
 	}
@@ -438,7 +455,7 @@ export async function fetchResourceByBvid(
 		throw new BilibiliError(t('errTrackPick'));
 	}
 	const subtitle = await fetchSubtitleContent(track, signal);
-	return { resource, subtitle, tracks };
+	return { resource, subtitle, tracks, chapters };
 }
 
 /** 从输入中提取全部候选：BV 号优先，其次 b23.tv 短链；无匹配时原样返回单个输入 */

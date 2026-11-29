@@ -57,6 +57,8 @@ export const en: Messages = {
 	noticeSaveCancelled: 'Save cancelled',
 	chunkedNote:
 		'The subtitle is long ({{count}} segments); key points were distilled per segment and merged into the final summary.',
+	usageNote:
+		'Token usage for this summary: {{prompt}} input / {{completion}} output, {{total}} total',
 	errPageNoSubtitle: 'No subtitles available for this part (CC/AI subtitles may not exist yet)',
 
 	// Batch summarization
@@ -73,6 +75,8 @@ export const en: Messages = {
 	statusDanmaku: 'Fetching danmaku…',
 	danmakuSectionHeader:
 		'[Below is a sample of viewer danmaku (bullet comments). Use it only as supplementary context about viewer reactions; do not treat it as video content or subtitles]',
+	chaptersSectionHeader:
+		'[Below is the uploader-provided video chapter timeline; you may align the chapter notes section with it directly. When it conflicts with the subtitles, follow the subtitles]',
 	danmakuFailedNote: 'Failed to fetch danmaku; this summary does not include danmaku information.',
 	errDanmakuRequest: 'Failed to fetch danmaku',
 	errDanmakuEmpty: 'Danmaku content is empty (the API structure may have changed, or the video has none)',
@@ -145,6 +149,10 @@ export const en: Messages = {
 
 	// Save & note
 	notePrefix: 'Note: ',
+	transcriptAppendixHeading: 'Raw transcript',
+	transcriptAppendixLabel: 'Full transcript ({{count}} lines, click to expand)',
+	transcriptFileTitleSuffix: 'Transcript',
+	noticeTranscriptFail: 'Failed to save the transcript file: ',
 	tagsHeading: 'Tags',
 	coverAlt: 'Cover',
 	errFolderOccupied: 'The output folder path is occupied by a file with the same name: {{path}}',
@@ -261,6 +269,12 @@ export const en: Messages = {
 	conflictOverwrite: 'Overwrite',
 	conflictTimestamp: 'Append timestamp',
 	conflictAsk: 'Ask',
+	settingsTranscript: 'Save raw transcript',
+	settingsTranscriptDesc:
+		'What to do with the raw subtitle text when saving: keep nothing / append a collapsed appendix to the note / write a companion transcript file in the output folder',
+	transcriptOff: 'Off',
+	transcriptAppendix: 'Appendix in note (collapsed)',
+	transcriptFile: 'Companion transcript file',
 	settingsBilibili: 'Bilibili',
 	settingsCookie: 'Bilibili cookie (optional)',
 	settingsCookieDesc:
