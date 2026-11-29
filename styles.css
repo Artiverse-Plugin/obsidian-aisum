@@ -176,6 +176,17 @@ body.theme-dark .aisum-conflict-buttons {
 	background: color-mix(in srgb, var(--aisum-accent) 20%, transparent);
 }
 
+/* 运行中主按钮切换为“取消总结”：红色着色 */
+.aisum-root .aisum-btn-cancel,
+.aisum-root .aisum-btn-cancel.mod-cta {
+	background: color-mix(in srgb, var(--aisum-red) 12%, transparent);
+	color: var(--aisum-red);
+}
+
+.aisum-root .aisum-btn-cancel:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--aisum-red) 20%, transparent);
+}
+
 .aisum-root .aisum-btn:disabled {
 	cursor: default;
 	opacity: 0.4;
@@ -262,6 +273,15 @@ body.theme-dark .aisum-conflict-buttons {
 	background: var(--aisum-red);
 }
 
+.aisum-status-cancelled {
+	background: color-mix(in srgb, var(--text-faint) 12%, var(--background-primary));
+	color: var(--text-muted);
+}
+
+.aisum-status-cancelled .aisum-status-dot {
+	background: var(--text-faint);
+}
+
 /* ---------- 错误提示 ---------- */
 
 .aisum-error {
@@ -322,6 +342,54 @@ body.theme-dark .aisum-conflict-buttons {
 	word-break: break-all;
 }
 
+/* ---------- 字幕轨道切换 ---------- */
+
+.aisum-track-row {
+	align-items: center;
+	border-top: 1px solid var(--background-modifier-border);
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin-top: 4px;
+	padding-top: 10px;
+}
+
+.aisum-track-label {
+	color: var(--text-muted);
+	flex: 0 0 auto;
+	font-size: 13px;
+}
+
+.aisum-track-chip {
+	background: var(--background-secondary);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 999px;
+	color: var(--text-muted);
+	cursor: pointer;
+	font-size: 12px;
+	min-height: 26px;
+	padding: 0 12px;
+	transition:
+		background-color 0.15s ease,
+		color 0.15s ease,
+		transform 0.1s ease;
+}
+
+.aisum-track-chip:hover {
+	color: var(--text-normal);
+}
+
+.aisum-track-chip:active {
+	transform: scale(0.96);
+}
+
+.aisum-track-chip-active {
+	background: color-mix(in srgb, var(--aisum-accent) 14%, transparent);
+	border-color: transparent;
+	color: var(--aisum-accent);
+	font-weight: 600;
+}
+
 /* ---------- 结果预览卡片 ---------- */
 
 .aisum-preview-label {
@@ -353,6 +421,20 @@ body.theme-dark .aisum-conflict-buttons {
 .aisum-setting-textarea {
 	min-height: 220px;
 	width: 100%;
+}
+
+/* ---------- 设置页输入校验 ---------- */
+
+.aisum-input-invalid {
+	border-color: var(--text-error) !important;
+}
+
+.aisum-setting-error {
+	color: var(--text-error);
+	font-size: var(--font-ui-small);
+	margin-top: 4px;
+	width: 100%;
+	word-break: break-all;
 }
 
 /* ---------- 文件冲突弹窗：iOS 弹窗按钮堆叠 ---------- */

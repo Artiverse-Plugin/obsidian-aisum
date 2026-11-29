@@ -1,7 +1,7 @@
 import { requestUrl } from 'obsidian';
 import type { AiSummarySettings, VideoMeta } from '../types';
+import { CancelledError, throwIfCancelled, withCancellation, withRetry, withTimeout } from '../utils/net';
 import { pick, safeParseJson } from '../utils/json';
-import { withTimeout } from '../utils/net';
 import { describeError, renderTemplate, truncate } from '../utils/text';
 
 export interface ChatMessage {
@@ -19,10 +19,22 @@ export interface ChatParams {
 	timeoutSeconds: number;
 }
 
-export class LlmError extends Error {}
+export class LlmError extends Error {
+	/** 是否值得自动重试（网络抖动、限流、服务端临时故障）；认证与参数错误不重试 */
+	readonly retryable: boolean;
+
+	constructor(message: string, retryable = false) {
+		super(message);
+		this.retryable = retryable;
+	}
+}
 
 /** 长字幕分段的单块字符上限（中文约对应数千 token，适配常见 32k 上下文模型） */
 const CHUNK_CHAR_LIMIT = 6000;
+
+/** LLM 请求自动重试次数与退避基数：仅网络抖动 / 429 / 5xx 触发 */
+const LLM_MAX_ATTEMPTS = 3;
+const LLM_RETRY_BASE_DELAY_MS = 1000;
 
 export interface SummarizeProgress {
 	current: number;
@@ -101,9 +113,12 @@ function mapHttpStatus(status: number, serverMessage: string): string {
 	}
 }
 
-/** 调用 OpenAI 兼容 /chat/completions，返回 choices[0].message.content */
-export async function chatCompletion(params: ChatParams, messages: ChatMessage[]): Promise<string> {
-	assertConfigured(params);
+/** 发送请求并返回原始响应；网络层失败标记为可重试，用户取消原样上抛 */
+async function sendRequest(
+	params: ChatParams,
+	messages: ChatMessage[],
+	signal?: AbortSignal,
+): Promise<{ status: number; text: string }> {
 	const url = `${normalizeBaseUrl(params.baseUrl)}/chat/completions`;
 	const body: Record<string, unknown> = {
 		model: params.model.trim(),
@@ -114,8 +129,8 @@ export async function chatCompletion(params: ChatParams, messages: ChatMessage[]
 		body.max_tokens = Math.floor(params.maxTokens);
 	}
 
-	let response;
 	try {
+		throwIfCancelled(signal);
 		const request = requestUrl({
 			url,
 			method: 'POST',
@@ -126,23 +141,51 @@ export async function chatCompletion(params: ChatParams, messages: ChatMessage[]
 			body: JSON.stringify(body),
 			throw: false,
 		});
-		response = await withTimeout(
-			request,
-			params.timeoutSeconds,
-			`请求超时（${params.timeoutSeconds} 秒），可在设置中调大 Timeout`,
+		const response = await withCancellation(
+			withTimeout(
+				request,
+				params.timeoutSeconds,
+				`请求超时（${params.timeoutSeconds} 秒），可在设置中调大 Timeout`,
+			),
+			signal,
 		);
+		return { status: response.status, text: response.text };
 	} catch (error) {
-		throw new LlmError(`AI 接口网络请求失败：${describeError(error)}`);
+		if (error instanceof CancelledError) throw error;
+		throw new LlmError(`AI 接口网络请求失败：${describeError(error)}`, true);
 	}
+}
 
-	const rawText = response.text;
+/** 调用 OpenAI 兼容 /chat/completions，返回 choices[0].message.content；瞬态失败自动退避重试 */
+export async function chatCompletion(
+	params: ChatParams,
+	messages: ChatMessage[],
+	signal?: AbortSignal,
+): Promise<string> {
+	assertConfigured(params);
+	const { status, text: rawText } = await withRetry(
+		async () => {
+			const response = await sendRequest(params, messages, signal);
+			if (response.status < 200 || response.status >= 300) {
+				const json = safeParseJson(response.text);
+				const serverMessage = json === null ? '' : extractServerError(json, '');
+				throw new LlmError(
+					mapHttpStatus(response.status, serverMessage),
+					response.status === 429 || response.status >= 500,
+				);
+			}
+			return response;
+		},
+		{
+			maxAttempts: LLM_MAX_ATTEMPTS,
+			baseDelayMs: LLM_RETRY_BASE_DELAY_MS,
+			shouldRetry: (error) => error instanceof LlmError && error.retryable,
+		},
+	);
+
 	const json = safeParseJson(rawText);
 	if (json === null) {
-		throw new LlmError(`AI 接口返回了无法解析的内容（HTTP ${response.status}）：${truncate(rawText, 200)}`);
-	}
-
-	if (response.status < 200 || response.status >= 300) {
-		throw new LlmError(mapHttpStatus(response.status, extractServerError(json, '')));
+		throw new LlmError(`AI 接口返回了无法解析的内容（HTTP ${status}）：${truncate(rawText, 200)}`);
 	}
 
 	const content = extractContent(json);
@@ -190,19 +233,21 @@ async function distillChunks(
 	language: string,
 	chunks: string[],
 	onProgress?: (progress: SummarizeProgress) => void,
+	signal?: AbortSignal,
 ): Promise<string[]> {
 	const system =
 		'你是视频字幕要点提取助手。只基于提供的字幕内容提炼要点，不要编造信息，不要添加主观评价。';
 	const partials: string[] = [];
 	const total = chunks.length;
 	for (let i = 0; i < total; i++) {
+		throwIfCancelled(signal);
 		const chunk = chunks[i];
 		if (!chunk) continue;
 		onProgress?.({ current: i + 1, total });
 		const user =
 			`以下是视频《${meta.title}》字幕的第 ${i + 1}/${total} 部分。` +
 			`请用${language}提炼该部分要点：每条一行，以“- ”开头，保留关键数据、名词与结论。\n\n${chunk}`;
-		partials.push(await chatCompletion(params, [{ role: 'system', content: system }, { role: 'user', content: user }]));
+		partials.push(await chatCompletion(params, [{ role: 'system', content: system }, { role: 'user', content: user }], signal));
 	}
 	return partials;
 }
@@ -216,6 +261,7 @@ export async function summarizeVideo(
 	meta: VideoMeta,
 	subtitleText: string,
 	onProgress?: (progress: SummarizeProgress) => void,
+	signal?: AbortSignal,
 ): Promise<SummarizeOutcome> {
 	const trimmed = subtitleText.trim();
 	if (!trimmed) throw new LlmError('字幕内容为空，无法总结');
@@ -237,14 +283,15 @@ export async function summarizeVideo(
 		const summary = await chatCompletion(params, [
 			{ role: 'system', content: system },
 			{ role: 'user', content: user },
-		]);
+		], signal);
 		return { summary, chunked: false, chunkCount: 1 };
 	}
 
-	const partials = await distillChunks(params, meta, language, chunks, onProgress);
+	const partials = await distillChunks(params, meta, language, chunks, onProgress, signal);
 	const merged = partials.filter((p) => p.trim()).join('\n\n');
 	if (!merged.trim()) throw new LlmError('分段提炼结果为空，无法汇总');
 
+	throwIfCancelled(signal);
 	onProgress?.({ current: chunks.length + 1, total: chunks.length + 1 });
 	const finalSubtitle =
 		`【字幕较长，以下是对其按顺序分段提炼后的要点汇总，请基于这些要点生成最终总结】\n\n${merged}`;
@@ -257,6 +304,6 @@ export async function summarizeVideo(
 	const summary = await chatCompletion(params, [
 		{ role: 'system', content: system },
 		{ role: 'user', content: user },
-	]);
+	], signal);
 	return { summary, chunked: true, chunkCount: chunks.length };
 }

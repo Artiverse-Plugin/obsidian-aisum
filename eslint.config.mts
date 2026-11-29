@@ -8,6 +8,9 @@ export default defineConfig(
 		'dist',
 		'esbuild.config.mjs',
 		'version-bump.mjs',
+		'vitest.config.mts',
+		// Node 环境专用的测试引导文件，Obsidian 渲染器规则（window/popout 等）不适用
+		'src/test/setup.ts',
 		'versions.json',
 		'main.js',
 		'package.json',
@@ -21,7 +24,7 @@ export default defineConfig(
 			},
 			parserOptions: {
 				projectService: {
-					allowDefaultProject: ['eslint.config.mts', 'manifest.json'],
+					allowDefaultProject: ['eslint.config.mts', 'vitest.config.mts', 'manifest.json'],
 				},
 				tsconfigRootDir: import.meta.dirname,
 				extraFileExtensions: ['.json'],

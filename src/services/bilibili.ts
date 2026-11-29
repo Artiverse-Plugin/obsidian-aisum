@@ -1,6 +1,7 @@
 import { requestUrl } from 'obsidian';
 import type { SubtitleResult, SubtitleTrack, VideoMeta } from '../types';
 import { asArray, asNumber, asRecord, asString, pick, safeParseJson } from '../utils/json';
+import { CancelledError, throwIfCancelled, withCancellation, withRetry } from '../utils/net';
 import { describeError, formatSubtitleTimestamp } from '../utils/text';
 
 export class BilibiliError extends Error {}
@@ -13,6 +14,10 @@ export interface VideoResource {
 
 const BVID_PATTERN = /BV[0-9A-Za-z]{10}/;
 const B23_PATTERN = /b23\.tv\/([0-9A-Za-z]+)/i;
+
+/** 网络级失败自动重试次数与退避基数（仅网络层错误；风控/业务错误码不自动重试） */
+const REQUEST_MAX_ATTEMPTS = 3;
+const REQUEST_RETRY_BASE_DELAY_MS = 800;
 
 function bilibiliHeaders(cookie: string): Record<string, string> {
 	const headers: Record<string, string> = {
@@ -36,20 +41,43 @@ export function parseB23Code(input: string): string | null {
 	return match ? (match[1] ?? null) : null;
 }
 
-/** 展开短链并解析 BV 号：requestUrl 会跟随重定向到最终页面 */
-async function resolveB23Code(code: string): Promise<string> {
-	let html: string;
+/**
+ * GET 请求并返回 { status, text }；网络级失败自动指数退避重试。
+ * requestUrl 传 throw: false 时仅网络层错误会抛出（HTTP 错误状态由调用方按业务处理）。
+ */
+async function fetchTextWithRetry(
+	url: string,
+	headers: Record<string, string>,
+	errorLabel: string,
+	signal?: AbortSignal,
+): Promise<{ status: number; text: string }> {
 	try {
-		const response = await requestUrl({
-			url: `https://b23.tv/${code}`,
-			method: 'GET',
-			headers: { Referer: 'https://www.bilibili.com/' },
-			throw: false,
-		});
-		html = response.text;
+		const response = await withRetry(
+			async () => {
+				throwIfCancelled(signal);
+				return withCancellation(requestUrl({ url, method: 'GET', headers, throw: false }), signal);
+			},
+			{
+				maxAttempts: REQUEST_MAX_ATTEMPTS,
+				baseDelayMs: REQUEST_RETRY_BASE_DELAY_MS,
+				shouldRetry: (error) => !(error instanceof CancelledError),
+			},
+		);
+		return { status: response.status, text: response.text };
 	} catch (error) {
-		throw new BilibiliError(`b23.tv 短链解析失败：${describeError(error)}`);
+		if (error instanceof CancelledError) throw error;
+		throw new BilibiliError(`${errorLabel}：${describeError(error)}`);
 	}
+}
+
+/** 展开短链并解析 BV 号：requestUrl 会跟随重定向到最终页面 */
+async function resolveB23Code(code: string, signal?: AbortSignal): Promise<string> {
+	const { text: html } = await fetchTextWithRetry(
+		`https://b23.tv/${code}`,
+		{ Referer: 'https://www.bilibili.com/' },
+		'b23.tv 短链解析失败',
+		signal,
+	);
 	const bvid = parseBvidFromInput(html);
 	if (!bvid) {
 		throw new BilibiliError('短链未指向 Bilibili 视频页面，无法解析 BV 号');
@@ -61,7 +89,7 @@ async function resolveB23Code(code: string): Promise<string> {
  * 解析用户输入为 BV 号。
  * 支持：完整视频 URL（含 query 参数）、b23.tv 短链、纯 BV 号。
  */
-export async function resolveBvid(input: string): Promise<string> {
+export async function resolveBvid(input: string, signal?: AbortSignal): Promise<string> {
 	const trimmed = input.trim();
 	if (!trimmed) throw new BilibiliError('请输入 Bilibili 视频链接或 BV 号');
 
@@ -69,7 +97,7 @@ export async function resolveBvid(input: string): Promise<string> {
 	if (direct) return direct;
 
 	const code = parseB23Code(trimmed);
-	if (code) return resolveB23Code(code);
+	if (code) return resolveB23Code(code, signal);
 
 	throw new BilibiliError('无法从输入中解析出 BV 号，请粘贴完整的视频链接或纯 BV 号');
 }
@@ -98,21 +126,13 @@ interface ApiEnvelope {
 }
 
 /** 请求 Bilibili JSON API，解析顶层 { code, message, data } 信封 */
-async function getApiEnvelope(url: string, cookie: string): Promise<ApiEnvelope> {
-	let status = 0;
-	let rawText = '';
-	try {
-		const response = await requestUrl({
-			url,
-			method: 'GET',
-			headers: bilibiliHeaders(cookie),
-			throw: false,
-		});
-		status = response.status;
-		rawText = response.text;
-	} catch (error) {
-		throw new BilibiliError(`Bilibili 网络请求失败：${describeError(error)}`);
-	}
+async function getApiEnvelope(url: string, cookie: string, signal?: AbortSignal): Promise<ApiEnvelope> {
+	const { status, text: rawText } = await fetchTextWithRetry(
+		url,
+		bilibiliHeaders(cookie),
+		'Bilibili 网络请求失败',
+		signal,
+	);
 
 	const json = safeParseJson(rawText);
 	if (json === null) {
@@ -131,8 +151,8 @@ async function getApiEnvelope(url: string, cookie: string): Promise<ApiEnvelope>
 	return { code, message, data: record?.data };
 }
 
-/** 把接口/页面数据中的视频字段归一化为 VideoMeta；解析失败返回 null */
-function toVideoMeta(raw: unknown, bvid: string): VideoResource | null {
+/** 把接口/页面数据中的视频字段归一化为 VideoMeta；解析失败返回 null（导出供单元测试） */
+export function toVideoMeta(raw: unknown, bvid: string): VideoResource | null {
 	const record = asRecord(raw);
 	if (!record) return null;
 	const title = asString(record.title).trim();
@@ -153,10 +173,11 @@ function toVideoMeta(raw: unknown, bvid: string): VideoResource | null {
 }
 
 /** 通过 x/web-interface/view 接口获取视频元数据 */
-async function fetchVideoResourceByApi(bvid: string, cookie: string): Promise<VideoResource> {
+async function fetchVideoResourceByApi(bvid: string, cookie: string, signal?: AbortSignal): Promise<VideoResource> {
 	const envelope = await getApiEnvelope(
 		`https://api.bilibili.com/x/web-interface/view?bvid=${bvid}`,
 		cookie,
+		signal,
 	);
 	const resource = toVideoMeta(envelope.data, bvid);
 	if (resource) return resource;
@@ -165,8 +186,9 @@ async function fetchVideoResourceByApi(bvid: string, cookie: string): Promise<Vi
 
 /**
  * 从视频页面 HTML 中的 window.__INITIAL_STATE__ 提取 JSON（花括号配对，感知字符串转义）。
+ * 导出供单元测试。
  */
-function extractJsonAfterMarker(html: string, marker: string): string | null {
+export function extractJsonAfterMarker(html: string, marker: string): string | null {
 	const start = html.indexOf(marker);
 	if (start < 0) return null;
 	const objectStart = start + marker.length;
@@ -193,18 +215,15 @@ function extractJsonAfterMarker(html: string, marker: string): string | null {
 }
 
 /** 页面解析兜底：view 接口失败时（如风控、接口变更）从视频页 HTML 提取元数据 */
-async function fetchVideoResourceByPage(bvid: string, cookie: string): Promise<VideoResource> {
-	let html: string;
-	try {
-		const response = await requestUrl({
-			url: `https://www.bilibili.com/video/${bvid}/`,
-			method: 'GET',
-			headers: bilibiliHeaders(cookie),
-			throw: false,
-		});
-		html = response.text;
-	} catch (error) {
-		throw new BilibiliError(`视频页面请求失败：${describeError(error)}`);
+async function fetchVideoResourceByPage(bvid: string, cookie: string, signal?: AbortSignal): Promise<VideoResource> {
+	const { status, text: html } = await fetchTextWithRetry(
+		`https://www.bilibili.com/video/${bvid}/`,
+		bilibiliHeaders(cookie),
+		'视频页面请求失败',
+		signal,
+	);
+	if (status < 200 || status >= 300) {
+		throw new BilibiliError(`视频页面请求失败（HTTP ${status}）`);
 	}
 	if (html.length < 500) {
 		throw new BilibiliError('视频页面返回内容异常，可能被风控拦截');
@@ -218,13 +237,15 @@ async function fetchVideoResourceByPage(bvid: string, cookie: string): Promise<V
 }
 
 /** 获取视频元数据：先走公开接口，失败时尝试页面解析兜底 */
-export async function fetchVideoResource(bvid: string, cookie: string): Promise<VideoResource> {
+export async function fetchVideoResource(bvid: string, cookie: string, signal?: AbortSignal): Promise<VideoResource> {
 	try {
-		return await fetchVideoResourceByApi(bvid, cookie);
+		return await fetchVideoResourceByApi(bvid, cookie, signal);
 	} catch (apiError) {
+		throwIfCancelled(signal);
 		try {
-			return await fetchVideoResourceByPage(bvid, cookie);
+			return await fetchVideoResourceByPage(bvid, cookie, signal);
 		} catch (pageError) {
+			if (pageError instanceof CancelledError) throw pageError;
 			throw new BilibiliError(
 				`${describeError(apiError)}；页面解析兜底也失败：${describeError(pageError)}`,
 			);
@@ -237,10 +258,12 @@ export async function fetchSubtitleTracks(
 	bvid: string,
 	cid: number,
 	cookie: string,
+	signal?: AbortSignal,
 ): Promise<SubtitleTrack[]> {
 	const envelope = await getApiEnvelope(
 		`https://api.bilibili.com/x/player/v2?bvid=${bvid}&cid=${cid}`,
 		cookie,
+		signal,
 	);
 	const rawTracks = asArray(pick(envelope.data, 'subtitle.subtitles'));
 	const tracks: SubtitleTrack[] = [];
@@ -280,16 +303,13 @@ export function pickSubtitleTrack(tracks: SubtitleTrack[], langPrefs: string): S
 }
 
 /** 下载字幕 JSON 并拼接为带时间戳的纯文本，轨道来源信息在构造时一并填入 */
-export async function fetchSubtitleContent(track: SubtitleTrack): Promise<SubtitleResult> {
-	let status = 0;
-	let rawText = '';
-	try {
-		const response = await requestUrl({ url: track.url, method: 'GET', throw: false });
-		status = response.status;
-		rawText = response.text;
-	} catch (error) {
-		throw new BilibiliError(`字幕内容下载失败：${describeError(error)}`);
-	}
+export async function fetchSubtitleContent(track: SubtitleTrack, signal?: AbortSignal): Promise<SubtitleResult> {
+	const { status, text: rawText } = await fetchTextWithRetry(
+		track.url,
+		{},
+		'字幕内容下载失败',
+		signal,
+	);
 	if (status < 200 || status >= 300) {
 		throw new BilibiliError(`字幕内容下载失败（HTTP ${status}）`);
 	}
@@ -322,7 +342,7 @@ export async function fetchSubtitleContent(track: SubtitleTrack): Promise<Subtit
 }
 
 /**
- * 获取视频 + 选定字幕的完整资源。
+ * 获取视频 + 字幕轨道列表 + 按语言优先级选定的字幕内容。
  * 字幕列表为空时抛出带原因说明的错误（无 CC 字幕 / AI 字幕需登录 Cookie / 风控）。
  */
 export async function fetchBilibiliResource(
@@ -330,15 +350,18 @@ export async function fetchBilibiliResource(
 	cookie: string,
 	langPrefs: string,
 	onStage?: (stage: 'parse' | 'metadata' | 'subtitle') => void,
-): Promise<{ resource: VideoResource; subtitle: SubtitleResult }> {
+	signal?: AbortSignal,
+): Promise<{ resource: VideoResource; subtitle: SubtitleResult; tracks: SubtitleTrack[] }> {
 	onStage?.('parse');
-	const bvid = await resolveBvid(input);
+	const bvid = await resolveBvid(input, signal);
 
 	onStage?.('metadata');
-	const resource = await fetchVideoResource(bvid, cookie);
+	throwIfCancelled(signal);
+	const resource = await fetchVideoResource(bvid, cookie, signal);
 
 	onStage?.('subtitle');
-	const tracks = await fetchSubtitleTracks(resource.meta.bvid, resource.cid, cookie);
+	throwIfCancelled(signal);
+	const tracks = await fetchSubtitleTracks(resource.meta.bvid, resource.cid, cookie, signal);
 	if (tracks.length === 0) {
 		throw new BilibiliError(
 			'未找到可用字幕。可能原因：视频没有 CC 字幕；AI 字幕需要登录态（可在设置中配置 Bilibili Cookie 后重试）；或接口未返回字幕列表。',
@@ -348,6 +371,6 @@ export async function fetchBilibiliResource(
 	if (!track) {
 		throw new BilibiliError('字幕轨道选择失败，接口返回数据异常');
 	}
-	const subtitle = await fetchSubtitleContent(track);
-	return { resource, subtitle };
+	const subtitle = await fetchSubtitleContent(track, signal);
+	return { resource, subtitle, tracks };
 }

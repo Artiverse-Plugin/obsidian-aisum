@@ -1,11 +1,12 @@
 import { ItemView, MarkdownRenderer, Notice, setIcon, TFile, type WorkspaceLeaf } from 'obsidian';
 import type AiSummaryPlugin from '../main';
-import { fetchBilibiliResource } from '../services/bilibili';
+import { fetchBilibiliResource, fetchSubtitleContent } from '../services/bilibili';
 import { getConfigError, summarizeVideo, toChatParams } from '../services/llm';
 import { saveSummaryToFile } from '../services/markdown';
 import { askConflictChoice } from '../ui/ConfirmModal';
 import { VIEW_TYPE_AI_SUMMARY } from '../types';
-import type { SummaryResult, SubtitleResult, SummaryStage, VideoMeta } from '../types';
+import type { SubtitleResult, SummaryResult, SummaryStage, SubtitleTrack, VideoMeta } from '../types';
+import { CancelledError } from '../utils/net';
 import { describeError, formatDuration, formatUnixDate } from '../utils/text';
 
 const STAGE_LABELS: Record<Exclude<SummaryStage, 'idle'>, string> = {
@@ -15,6 +16,7 @@ const STAGE_LABELS: Record<Exclude<SummaryStage, 'idle'>, string> = {
 	summarize: '总结中…',
 	save: '保存中…',
 	success: '完成',
+	cancelled: '已取消',
 	error: '失败',
 };
 
@@ -23,6 +25,10 @@ export class SummaryView extends ItemView {
 	private readonly plugin: AiSummaryPlugin;
 	private running = false;
 	private lastResult: SummaryResult | null = null;
+	/** 当前任务取消控制器；运行中点击“取消总结”时触发 */
+	private abortController: AbortController | null = null;
+	/** 最近一次获取的字幕轨道列表，供页面内切换 */
+	private tracks: SubtitleTrack[] = [];
 
 	private inputEl!: HTMLInputElement;
 	private runButtonEl!: HTMLButtonElement;
@@ -96,7 +102,12 @@ export class SummaryView extends ItemView {
 			cls: 'aisum-btn aisum-btn-primary mod-cta',
 		});
 		this.registerDomEvent(this.runButtonEl, 'click', () => {
-			if (!this.running) void this.run();
+			// 运行中主按钮变为“取消总结”
+			if (this.running) {
+				this.abortController?.abort();
+				return;
+			}
+			void this.run();
 		});
 		this.saveButtonEl = buttonRow.createEl('button', {
 			text: '保存到 vault',
@@ -140,11 +151,14 @@ export class SummaryView extends ItemView {
 
 	private setBusy(busy: boolean): void {
 		this.running = busy;
-		this.runButtonEl.disabled = busy;
+		// 运行中主按钮可点击（作为取消按钮），输入框锁定
+		this.runButtonEl.disabled = false;
+		this.runButtonEl.setText(busy ? '取消总结' : '开始总结');
+		this.runButtonEl.toggleClass('aisum-btn-cancel', busy);
 		this.inputEl.disabled = busy;
 	}
 
-	private renderMeta(meta: VideoMeta, subtitle: SubtitleResult): void {
+	private renderMeta(meta: VideoMeta, subtitle: SubtitleResult, tracks: SubtitleTrack[]): void {
 		const container = this.metaEl;
 		container.empty();
 		container.createEl('h3', { text: meta.title });
@@ -174,6 +188,23 @@ export class SummaryView extends ItemView {
 		);
 		addRow('链接', meta.url, meta.url);
 		container.show();
+		this.renderTrackChips(container, subtitle, tracks);
+	}
+
+	/** 字幕轨道切换条：存在多条轨道时展示，点击切换并重新总结 */
+	private renderTrackChips(container: HTMLElement, subtitle: SubtitleResult, tracks: SubtitleTrack[]): void {
+		if (tracks.length <= 1) return;
+		const row = container.createDiv({ cls: 'aisum-track-row' });
+		row.createSpan({ cls: 'aisum-track-label', text: '轨道' });
+		for (const track of tracks) {
+			const chip = row.createEl('button', {
+				cls:
+					'aisum-track-chip' +
+					(track.lan === subtitle.trackLan ? ' aisum-track-chip-active' : ''),
+				text: track.isAi ? `${track.lanDoc} · AI` : `${track.lanDoc} · CC`,
+			});
+			chip.addEventListener('click', () => void this.switchTrack(track));
+		}
 	}
 
 	private async renderPreview(): Promise<void> {
@@ -200,6 +231,8 @@ export class SummaryView extends ItemView {
 			return;
 		}
 
+		const controller = new AbortController();
+		this.abortController = controller;
 		this.setBusy(true);
 		this.lastResult = null;
 		this.clearError();
@@ -211,38 +244,86 @@ export class SummaryView extends ItemView {
 		const notes: string[] = [];
 
 		try {
-			const { resource, subtitle } = await fetchBilibiliResource(
+			const { resource, subtitle, tracks } = await fetchBilibiliResource(
 				input,
 				settings.bilibiliCookie,
 				settings.subtitleLangPrefs,
 				(stage) => this.setStatus(stage),
+				controller.signal,
 			);
-			this.renderMeta(resource.meta, subtitle);
-
-			const outcome = await summarizeVideo(settings, resource.meta, subtitle.text, (progress) => {
-				this.setStatus(
-					'summarize',
-					progress.total > 1 ? `（分段 ${progress.current}/${progress.total}）` : undefined,
-				);
-			});
-			if (outcome.chunked) {
-				notes.push(`字幕较长（共 ${outcome.chunkCount} 段），已分段提炼要点后汇总生成。`);
-			}
-
-			this.lastResult = { meta: resource.meta, subtitle, summary: outcome.summary, notes };
-			await this.renderPreview();
-			this.saveButtonEl.disabled = false;
-			this.setStatus('success', '总结完成');
-
-			if (settings.autoSave) {
-				await this.save();
-			}
+			this.tracks = tracks;
+			this.renderMeta(resource.meta, subtitle, tracks);
+			await this.summarizeAndFinish(resource.meta, subtitle, notes, controller.signal);
 		} catch (error) {
-			this.showError(describeError(error));
-			this.setStatus('error');
+			this.handleTaskError(error);
 		} finally {
 			this.setBusy(false);
+			this.abortController = null;
 		}
+	}
+
+	/** 切换字幕轨道：复用已获取的元数据，重新下载字幕并重新总结 */
+	private async switchTrack(track: SubtitleTrack): Promise<void> {
+		if (this.running || !this.lastResult) return;
+		const meta = this.lastResult.meta;
+		const notes: string[] = [];
+		const controller = new AbortController();
+		this.abortController = controller;
+		this.setBusy(true);
+		this.clearError();
+		this.saveButtonEl.disabled = true;
+
+		try {
+			this.setStatus('subtitle');
+			const subtitle = await fetchSubtitleContent(track, controller.signal);
+			this.renderMeta(meta, subtitle, this.tracks);
+			await this.summarizeAndFinish(meta, subtitle, notes, controller.signal);
+		} catch (error) {
+			this.handleTaskError(error);
+		} finally {
+			this.setBusy(false);
+			this.abortController = null;
+			// 失败时恢复旧结果的保存入口
+			this.saveButtonEl.disabled = !this.lastResult;
+		}
+	}
+
+	/** 总结阶段共用流程：生成 → 预览 → 状态 →（自动）保存 */
+	private async summarizeAndFinish(
+		meta: VideoMeta,
+		subtitle: SubtitleResult,
+		notes: string[],
+		signal?: AbortSignal,
+	): Promise<void> {
+		const settings = this.plugin.settings;
+		const outcome = await summarizeVideo(settings, meta, subtitle.text, (progress) => {
+			this.setStatus(
+				'summarize',
+				progress.total > 1 ? `（分段 ${progress.current}/${progress.total}）` : undefined,
+			);
+		}, signal);
+		if (outcome.chunked) {
+			notes.push(`字幕较长（共 ${outcome.chunkCount} 段），已分段提炼要点后汇总生成。`);
+		}
+
+		this.lastResult = { meta, subtitle, summary: outcome.summary, notes };
+		await this.renderPreview();
+		this.saveButtonEl.disabled = false;
+		this.setStatus('success', '总结完成');
+
+		if (settings.autoSave) {
+			await this.save();
+		}
+	}
+
+	/** 统一处理 run/switchTrack 的失败：取消视为中性状态，其余展示错误 */
+	private handleTaskError(error: unknown): void {
+		if (error instanceof CancelledError) {
+			this.setStatus('cancelled');
+			return;
+		}
+		this.showError(describeError(error));
+		this.setStatus('error');
 	}
 
 	/** 保存当前总结到 Vault（按设置的冲突策略处理） */

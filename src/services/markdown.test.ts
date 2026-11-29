@@ -1,0 +1,43 @@
+import { describe, expect, it } from 'vitest';
+import { buildMarkdown, SUMMARY_TAGS } from './markdown';
+import { DEFAULT_SETTINGS } from '../types';
+import type { AiSummarySettings, VideoMeta } from '../types';
+
+const meta: VideoMeta = {
+	bvid: 'BV1abcDEFghi',
+	title: '测试视频',
+	author: 'UP 主',
+	publishDate: 1700000000,
+	duration: 3661,
+	desc: 'd',
+	cover: 'https://img.example.com/a.jpg',
+	url: 'https://www.bilibili.com/video/BV1abcDEFghi/',
+};
+
+const settings: AiSummarySettings = { ...DEFAULT_SETTINGS };
+
+describe('buildMarkdown', () => {
+	it('frontmatter 含元数据与 Dataview 友好的数值/日期字段', () => {
+		const md = buildMarkdown(meta, '总结正文', settings);
+		expect(md).toContain('title: "测试视频"');
+		expect(md).toContain('bvid: "BV1abcDEFghi"');
+		expect(md).toContain('publish_date: "');
+		expect(md).toMatch(/pubdate: \d{4}-\d{2}-\d{2}/);
+		expect(md).toContain('duration_seconds: 3661');
+		expect(md).toContain('duration: "1:01:01"');
+		expect(md).toContain('# 测试视频');
+		expect(md).toContain('总结正文');
+		for (const tag of SUMMARY_TAGS) {
+			expect(md).toContain(`#${tag}`);
+		}
+	});
+	it('关闭 frontmatter 时直接输出正文', () => {
+		const md = buildMarkdown(meta, '正文', { ...settings, writeFrontmatter: false });
+		expect(md.startsWith('# 测试视频')).toBe(true);
+		expect(md).not.toContain('---');
+	});
+	it('限制说明以引用块写入正文', () => {
+		const md = buildMarkdown(meta, '正文', settings, ['字幕较长']);
+		expect(md).toContain('> 注意：字幕较长');
+	});
+});

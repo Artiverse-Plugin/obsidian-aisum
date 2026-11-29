@@ -66,6 +66,7 @@ export type SummaryStage =
 	| 'summarize'
 	| 'save'
 	| 'success'
+	| 'cancelled'
 	| 'error';
 
 /** Bilibili 视频元数据 */

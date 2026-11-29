@@ -16,6 +16,75 @@ function toNumberOrNull(value: string): number | null {
 	return Number.isFinite(parsed) ? parsed : null;
 }
 
+/** 数值范围校验器：空值放行（视为未修改），非法或越界返回错误消息 */
+function numberValidator(range: { min?: number; max?: number; integer?: boolean }): (value: string) => string | null {
+	return (value) => {
+		const trimmed = value.trim();
+		if (trimmed === '') return null;
+		const parsed = Number(trimmed);
+		if (!Number.isFinite(parsed)) return '请输入有效数字';
+		if (range.integer && !Number.isInteger(parsed)) return '请输入整数';
+		if (range.max !== undefined && parsed > range.max) return `不能大于 ${range.max}`;
+		if (range.min !== undefined && parsed < range.min) return `不能小于 ${range.min}`;
+		return null;
+	};
+}
+
+/** 设置项内联错误提示句柄 */
+interface ValidationFeedback {
+	show(message: string): void;
+	clear(): void;
+}
+
+/** 为 Setting 控件挂载内联错误提示元素 */
+function attachValidationError(setting: Setting): ValidationFeedback {
+	const el = setting.controlEl.createDiv({ cls: 'aisum-setting-error' });
+	el.hide();
+	return {
+		show(message: string) {
+			el.setText(message);
+			el.show();
+		},
+		clear() {
+			el.setText('');
+			el.hide();
+		},
+	};
+}
+
+/** 构建带校验的设置项：输入不合法时高亮输入框并内联提示，且不触发保存 */
+function addValidatedSetting(
+	parent: HTMLElement,
+	options: {
+		name: string;
+		desc: string;
+		placeholder?: string;
+		value: string;
+		inputType?: 'text' | 'number';
+		validate: (value: string) => string | null;
+		onValid: (value: string) => Promise<void>;
+	},
+): Setting {
+	let feedback: ValidationFeedback | null = null;
+	const setting = new Setting(parent).setName(options.name).setDesc(options.desc);
+	setting.addText((text) => {
+		if (options.inputType) text.inputEl.type = options.inputType;
+		text.setPlaceholder(options.placeholder ?? '').setValue(options.value);
+		text.onChange(async (value) => {
+			const problem = options.validate(value);
+			text.inputEl.toggleClass('aisum-input-invalid', problem !== null);
+			if (problem) {
+				feedback ??= attachValidationError(setting);
+				feedback.show(problem);
+				return;
+			}
+			feedback?.clear();
+			await options.onValid(value);
+		});
+	});
+	return setting;
+}
+
 export class AiSummarySettingTab extends PluginSettingTab {
 	plugin: AiSummaryPlugin;
 
@@ -37,18 +106,20 @@ export class AiSummarySettingTab extends PluginSettingTab {
 		new Setting(containerEl).setName('API 服务').setHeading();
 		const settings = this.plugin.settings;
 
-		new Setting(containerEl)
-			.setName('API base URL')
-			.setDesc('OpenAI 兼容接口地址，可填写任意兼容服务商的地址')
-			.addText((text) =>
-				text
-					.setPlaceholder(EXAMPLE_BASE_URL)
-					.setValue(settings.apiBaseUrl)
-					.onChange(async (value) => {
-						this.plugin.settings.apiBaseUrl = value.trim();
-						await this.plugin.saveSettings();
-					}),
-			);
+		addValidatedSetting(containerEl, {
+			name: 'API base URL',
+			desc: 'OpenAI 兼容接口地址，可填写任意兼容服务商的地址',
+			placeholder: EXAMPLE_BASE_URL,
+			value: settings.apiBaseUrl,
+			validate: (value) =>
+				value.trim() !== '' && !/^https?:\/\//i.test(value.trim())
+					? '应以 http:// 或 https:// 开头（通常以 /v1 结尾）'
+					: null,
+			onValid: async (value) => {
+				this.plugin.settings.apiBaseUrl = value.trim();
+				await this.plugin.saveSettings();
+			},
+		});
 
 		new Setting(containerEl)
 			.setName('API 密钥')
@@ -77,56 +148,53 @@ export class AiSummarySettingTab extends PluginSettingTab {
 					}),
 			);
 
-		new Setting(containerEl)
-			.setName('Temperature')
-			.setDesc('采样温度，0-2，默认 0.3')
-			.addText((text) => {
-				text.inputEl.type = 'number';
-				text
-					.setPlaceholder('0.3')
-					.setValue(String(settings.temperature))
-					.onChange(async (value) => {
-						const parsed = toNumberOrNull(value);
-						if (parsed !== null) {
-							this.plugin.settings.temperature = parsed;
-							await this.plugin.saveSettings();
-						}
-					});
-			});
+		addValidatedSetting(containerEl, {
+			name: 'Temperature',
+			desc: '采样温度，0-2，默认 0.3',
+			placeholder: '0.3',
+			value: String(settings.temperature),
+			inputType: 'number',
+			validate: numberValidator({ min: 0, max: 2 }),
+			onValid: async (value) => {
+				const parsed = toNumberOrNull(value);
+				if (parsed !== null) {
+					this.plugin.settings.temperature = parsed;
+					await this.plugin.saveSettings();
+				}
+			},
+		});
 
-		new Setting(containerEl)
-			.setName('Max tokens')
-			.setDesc('单次回复最大 token 数，0 表示不限制')
-			.addText((text) => {
-				text.inputEl.type = 'number';
-				text
-					.setPlaceholder('4096')
-					.setValue(String(settings.maxTokens))
-					.onChange(async (value) => {
-						const parsed = toNumberOrNull(value);
-						if (parsed !== null) {
-							this.plugin.settings.maxTokens = Math.floor(parsed);
-							await this.plugin.saveSettings();
-						}
-					});
-			});
+		addValidatedSetting(containerEl, {
+			name: 'Max tokens',
+			desc: '单次回复最大 token 数，0 表示不限制',
+			placeholder: '4096',
+			value: String(settings.maxTokens),
+			inputType: 'number',
+			validate: numberValidator({ min: 0, integer: true }),
+			onValid: async (value) => {
+				const parsed = toNumberOrNull(value);
+				if (parsed !== null) {
+					this.plugin.settings.maxTokens = Math.floor(parsed);
+					await this.plugin.saveSettings();
+				}
+			},
+		});
 
-		new Setting(containerEl)
-			.setName('Timeout（秒）')
-			.setDesc('单次 AI 请求超时时间')
-			.addText((text) => {
-				text.inputEl.type = 'number';
-				text
-					.setPlaceholder('120')
-					.setValue(String(settings.timeoutSeconds))
-					.onChange(async (value) => {
-						const parsed = toNumberOrNull(value);
-						if (parsed !== null && parsed > 0) {
-							this.plugin.settings.timeoutSeconds = Math.floor(parsed);
-							await this.plugin.saveSettings();
-						}
-					});
-			});
+		addValidatedSetting(containerEl, {
+			name: 'Timeout（秒）',
+			desc: '单次 AI 请求超时时间',
+			placeholder: '120',
+			value: String(settings.timeoutSeconds),
+			inputType: 'number',
+			validate: numberValidator({ min: 1, integer: true }),
+			onValid: async (value) => {
+				const parsed = toNumberOrNull(value);
+				if (parsed !== null) {
+					this.plugin.settings.timeoutSeconds = Math.floor(parsed);
+					await this.plugin.saveSettings();
+				}
+			},
+		});
 
 		new Setting(containerEl)
 			.setName('测试 API 连接')

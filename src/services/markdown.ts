@@ -72,6 +72,9 @@ function buildFrontmatter(meta: VideoMeta, settings: AiSummarySettings): string 
 		`bvid: "${escapeYaml(meta.bvid)}"`,
 		`author: "${escapeYaml(meta.author)}"`,
 		`publish_date: "${escapeYaml(formatUnixDate(meta.publishDate))}"`,
+		// 未加引号的 ISO 日期与数值字段：YAML 解析为 date/number 类型，Dataview 可直接排序与聚合
+		...(meta.publishDate > 0 ? [`pubdate: ${formatUnixDate(meta.publishDate)}`] : []),
+		...(meta.duration > 0 ? [`duration_seconds: ${Math.max(0, Math.floor(meta.duration))}`] : []),
 		`duration: "${escapeYaml(formatDuration(meta.duration))}"`,
 		`url: "${escapeYaml(meta.url)}"`,
 		`created: "${escapeYaml(formatDateTime(new Date()))}"`,
