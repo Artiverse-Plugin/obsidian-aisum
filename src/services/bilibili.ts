@@ -17,12 +17,16 @@ export interface VideoResource {
 
 const BVID_PATTERN = /BV[0-9A-Za-z]{10}/;
 const B23_PATTERN = /b23\.tv\/([0-9A-Za-z]+)/i;
+/** 批量提取用的全局变体：由上方单一正则派生，避免两处模式漂移；matchAll 内部克隆正则，不共享 lastIndex */
+const BVID_PATTERN_GLOBAL = new RegExp(BVID_PATTERN.source, 'g');
+const B23_PATTERN_GLOBAL = new RegExp(B23_PATTERN.source, 'gi');
 
 /** 网络级失败自动重试次数与退避基数（仅网络层错误；风控/业务错误码不自动重试） */
 const REQUEST_MAX_ATTEMPTS = 3;
 const REQUEST_RETRY_BASE_DELAY_MS = 800;
 
-function bilibiliHeaders(cookie: string): Record<string, string> {
+/** Bilibili 请求头：固定 Referer/Origin，Cookie 可选（导出供 danmaku 等同域服务复用） */
+export function bilibiliHeaders(cookie: string): Record<string, string> {
 	const headers: Record<string, string> = {
 		Referer: 'https://www.bilibili.com/',
 		Origin: 'https://www.bilibili.com',
@@ -42,6 +46,14 @@ export function parseBvidFromInput(input: string): string | null {
 export function parseB23Code(input: string): string | null {
 	const match = B23_PATTERN.exec(input);
 	return match ? (match[1] ?? null) : null;
+}
+
+/** 从输入中解析分P参数（URL 中的 ?p=N 或 &p=N）；无参数或值非法时返回 null（导出供单元测试） */
+export function parsePageParam(input: string): number | null {
+	const match = /[?&]p=(\d+)/.exec(input);
+	if (!match) return null;
+	const page = Number(match[1]);
+	return page >= 1 ? page : null;
 }
 
 /**
@@ -332,7 +344,13 @@ export function pickSubtitleTrack(tracks: SubtitleTrack[], langPrefs: string): S
 
 /** 下载字幕 JSON 并拼接为带时间戳的纯文本，轨道来源信息在构造时一并填入 */
 export async function fetchSubtitleContent(track: SubtitleTrack, signal?: AbortSignal): Promise<SubtitleResult> {
-	const { status, text: rawText } = await fetchTextWithRetry(track.url, {}, t('errSubtitleDownload'), signal);
+	// 字幕托管在 B 站 CDN，补充 Referer 防止防盗链校验
+	const { status, text: rawText } = await fetchTextWithRetry(
+		track.url,
+		{ Referer: 'https://www.bilibili.com/' },
+		t('errSubtitleDownload'),
+		signal,
+	);
 	if (status < 200 || status >= 300) {
 		throw new BilibiliError(`${t('errSubtitleDownload')}（HTTP ${status}）`);
 	}
@@ -377,19 +395,37 @@ export async function fetchBilibiliResource(
 ): Promise<{ resource: VideoResource; subtitle: SubtitleResult; tracks: SubtitleTrack[] }> {
 	onStage?.('parse');
 	const bvid = await resolveBvid(input, signal);
-	return fetchResourceByBvid(bvid, cookie, langPrefs, onStage, signal);
+	return fetchResourceByBvid(bvid, cookie, langPrefs, onStage, signal, parsePageParam(input) ?? undefined);
 }
 
-/** 按 BV 号获取视频 + 字幕轨道列表 + 选定字幕内容（批量/单视频共用） */
+/**
+ * 按 URL ?p= 参数在分P列表中定位目标分P，返回替换 cid 后的资源；
+ * 指定的分P不存在时明确报错而非静默回退 P1（导出供单元测试）。
+ */
+export function applyRequestedPage(resource: VideoResource, pageNumber?: number): VideoResource {
+	if (!pageNumber || pageNumber < 1) return resource;
+	const target = resource.pages.find((page) => page.page === pageNumber);
+	if (!target) {
+		throw new BilibiliError(t('errPageNotFound', { page: pageNumber, total: resource.pages.length }));
+	}
+	return { ...resource, cid: target.cid };
+}
+
+/**
+ * 按 BV 号获取视频 + 字幕轨道列表 + 选定字幕内容（批量/单视频共用）。
+ * pageNumber 为输入 URL 中 ?p= 指定的分P（仅单视频流程传入；批量队列按 BV 号组织，始终取 P1）。
+ */
 export async function fetchResourceByBvid(
 	bvid: string,
 	cookie: string,
 	langPrefs: string,
 	onStage?: (stage: 'metadata' | 'subtitle') => void,
 	signal?: AbortSignal,
+	pageNumber?: number,
 ): Promise<{ resource: VideoResource; subtitle: SubtitleResult; tracks: SubtitleTrack[] }> {
 	onStage?.('metadata');
-	const resource = await fetchVideoResource(bvid, cookie, signal);
+	const fetched = await fetchVideoResource(bvid, cookie, signal);
+	const resource = applyRequestedPage(fetched, pageNumber);
 
 	onStage?.('subtitle');
 	throwIfCancelled(signal);
@@ -407,8 +443,8 @@ export async function fetchResourceByBvid(
 
 /** 从输入中提取全部候选：BV 号优先，其次 b23.tv 短链；无匹配时原样返回单个输入 */
 export function parseBatchInputs(input: string): string[] {
-	const bvids = Array.from(input.matchAll(/BV[0-9A-Za-z]{10}/g), (m) => m[0]);
-	const codes = Array.from(input.matchAll(/b23\.tv\/([0-9A-Za-z]+)/gi), (m) => m[1] ?? '').filter(
+	const bvids = Array.from(input.matchAll(BVID_PATTERN_GLOBAL), (m) => m[0]);
+	const codes = Array.from(input.matchAll(B23_PATTERN_GLOBAL), (m) => m[1] ?? '').filter(
 		(code) => code.length > 0,
 	);
 	const seen = new Set<string>();

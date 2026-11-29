@@ -1,5 +1,5 @@
 import { t } from '../i18n';
-import { BilibiliError, fetchTextWithRetry } from './bilibili';
+import { bilibiliHeaders, BilibiliError, fetchTextWithRetry } from './bilibili';
 import { formatSubtitleTimestamp } from '../utils/text';
 
 /** 弹幕采样上限：超长视频弹幕可达数万条，按时间均匀采样控制提示词体积 */
@@ -36,7 +36,7 @@ export function parseDanmakuXml(xml: string): { time: number; text: string }[] {
 export async function fetchDanmaku(cid: number, cookie: string, signal?: AbortSignal): Promise<string> {
 	const { status, text: xml } = await fetchTextWithRetry(
 		`https://api.bilibili.com/x/v1/dm/list.so?oid=${cid}`,
-		bilibiliDanmakuHeaders(cookie),
+		bilibiliHeaders(cookie),
 		t('errDanmakuRequest'),
 		signal,
 	);
@@ -59,14 +59,4 @@ export async function fetchDanmaku(cid: number, cookie: string, signal?: AbortSi
 		}
 	}
 	return sampled.map((item) => `[${formatSubtitleTimestamp(item.time)}] ${item.text}`).join('\n');
-}
-
-function bilibiliDanmakuHeaders(cookie: string): Record<string, string> {
-	const headers: Record<string, string> = {
-		Referer: 'https://www.bilibili.com/',
-		Origin: 'https://www.bilibili.com',
-	};
-	const trimmed = cookie.trim();
-	if (trimmed) headers.Cookie = trimmed;
-	return headers;
 }

@@ -7,6 +7,7 @@ import {
 	fetchResourceByBvid,
 	fetchSubtitleContent,
 	fetchSubtitleTracks,
+	parsePageParam,
 	pickSubtitleTrack,
 } from '../services/bilibili';
 import { fetchDanmaku } from '../services/danmaku';
@@ -256,7 +257,9 @@ export class SummaryView extends ItemView {
 					await this.runBatch(bvids, controller.signal);
 				} else {
 					const bvid = bvids[0] ?? input;
-					await this.runSingle(bvid, notes, controller.signal);
+					// 单视频流程保留 URL 中的 ?p=N 分P意图；批量流程按 BV 号组织队列，不解析分P
+					const pageNumber = parsePageParam(input) ?? undefined;
+					await this.runSingle(bvid, notes, controller.signal, pageNumber);
 				}
 			}
 		} catch (error) {
@@ -297,8 +300,8 @@ export class SummaryView extends ItemView {
 		await this.summarizeAndFinish(meta, subtitle, notes, controller.signal);
 	}
 
-	/** 单视频全流程 */
-	private async runSingle(bvid: string, notes: string[], signal?: AbortSignal): Promise<void> {
+	/** 单视频全流程；pageNumber 为输入 URL 中 ?p= 指定的分P */
+	private async runSingle(bvid: string, notes: string[], signal?: AbortSignal, pageNumber?: number): Promise<void> {
 		const settings = this.plugin.settings;
 		const { resource, subtitle, tracks } = await fetchResourceByBvid(
 			bvid,
@@ -306,6 +309,7 @@ export class SummaryView extends ItemView {
 			settings.subtitleLangPrefs,
 			(stage) => this.setStatus(stage),
 			signal,
+			pageNumber,
 		);
 		this.tracks = tracks;
 		this.pages = resource.pages;
@@ -370,7 +374,8 @@ export class SummaryView extends ItemView {
 		this.setQueueItem(bvid, { title: resource.meta.title });
 		this.renderMeta(resource.meta, subtitle, tracks, resource.pages, resource.cid);
 		await this.fetchDanmakuFor(resource.cid, notes, signal);
-		await this.summarizeAndFinish(resource.meta, subtitle, notes, signal);
+		// 批量条目自动保存时不打开笔记，避免一次批量刷出大量标签页
+		await this.summarizeAndFinish(resource.meta, subtitle, notes, signal, { openNote: false });
 	}
 
 	/** 更新批量队列单项状态并刷新面板 */
@@ -492,12 +497,16 @@ export class SummaryView extends ItemView {
 		}
 	}
 
-	/** 总结阶段共用流程：生成（流式可选）→ 时间戳链接化 → 预览 → 状态 →（自动）保存 → 历史 */
+	/**
+	 * 总结阶段共用流程：生成（流式可选）→ 时间戳链接化 → 预览 → 状态 →（自动）保存 → 历史。
+	 * options.openNote 为 false 时（批量条目）自动保存不打开笔记。
+	 */
 	private async summarizeAndFinish(
 		meta: VideoMeta,
 		subtitle: SubtitleResult,
 		notes: string[],
 		signal?: AbortSignal,
+		options?: { openNote?: boolean },
 	): Promise<void> {
 		const settings = this.plugin.settings;
 		const outcome = await summarizeVideo(settings, meta, subtitle.text, {
@@ -530,7 +539,7 @@ export class SummaryView extends ItemView {
 		this.setStatus('success', t('statusDoneFull'));
 
 		if (settings.autoSave) {
-			await this.save();
+			await this.save({ openNote: options?.openNote });
 		}
 		void this.refreshHistory();
 	}
@@ -545,8 +554,11 @@ export class SummaryView extends ItemView {
 		this.setStatus('error');
 	}
 
-	/** 保存当前总结到 Vault（检测已有总结并按设置的冲突策略处理）；返回保存结果 */
-	private async save(): Promise<SaveOutcome | null> {
+	/**
+	 * 保存当前总结到 Vault（检测已有总结并按设置的冲突策略处理）；返回保存结果。
+	 * options.openNote 为 false 时不自动打开笔记（批量条目）；其余场景受「保存后打开笔记」设置控制。
+	 */
+	private async save(options: { openNote?: boolean } = {}): Promise<SaveOutcome | null> {
 		if (!this.lastResult) return null;
 		this.dom.saveButtonEl.disabled = true;
 		try {
@@ -571,7 +583,8 @@ export class SummaryView extends ItemView {
 			this.setStatus('success', t('statusSavedTemplate', { path: outcome.path }));
 			new Notice(t('noticeSavedTemplate', { path: outcome.path }));
 			const file = this.app.vault.getAbstractFileByPath(outcome.path);
-			if (file instanceof TFile) {
+			// 批量条目（openNote: false）始终静默；其余按「保存后打开笔记」设置决定
+			if (file instanceof TFile && (options.openNote ?? true) && this.plugin.settings.openNoteAfterSave) {
 				await this.app.workspace.getLeaf('tab').openFile(file);
 			}
 			return outcome;
@@ -629,6 +642,8 @@ export class SummaryView extends ItemView {
 	runWithInput(input: string): void {
 		const trimmed = input.trim();
 		if (!trimmed) return;
+		// 外部输入始终是视频链接 / BV 号：即使页面停在手动转写模式也先切回视频模式，避免输入被手动分支忽略
+		this.setMode('video');
 		this.dom.inputEl.value = trimmed;
 		if (!this.running) void this.run();
 	}

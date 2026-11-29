@@ -81,7 +81,9 @@ export default class AiSummaryPlugin extends Plugin {
 	onunload() {
 		// 视图随插件卸载由 Obsidian 自动清理，不手动 detach leaves
 		// （detach 会把 leaf 重置到默认位置，影响用户布局）
-		// 冲刷防抖窗口内尚未落盘的设置修改，避免丢失
+		// 冲刷防抖窗口内尚未落盘的设置修改，避免丢失。
+		// Plugin 契约要求 onunload(): void 且 Obsidian 不会等待返回值，故此处只能发起写入：
+		// 插件停用/重载时渲染进程存活、写入会完成；恰逢应用整体退出则无法保证，属已知限制
 		if (this.saveTimer !== null) {
 			window.clearTimeout(this.saveTimer);
 			this.saveTimer = null;

@@ -78,6 +78,8 @@ export interface AiSummarySettings {
 	conflictStrategy: ConflictStrategy;
 	/** 总结完成后自动保存到 Vault */
 	autoSave: boolean;
+	/** 保存成功后自动在新标签页打开笔记；批量总结期间始终不打开，避免刷屏标签页 */
+	openNoteAfterSave: boolean;
 	/** 可选 Bilibili Cookie（用于获取 AI 字幕等登录态内容），仅存本地 */
 	bilibiliCookie: string;
 	/** 界面语言 */
@@ -184,6 +186,7 @@ export const DEFAULT_SETTINGS: AiSummarySettings = {
 	writeFrontmatter: true,
 	conflictStrategy: 'timestamp',
 	autoSave: true,
+	openNoteAfterSave: true,
 	bilibiliCookie: '',
 	uiLanguage: 'zh',
 	embedCover: false,

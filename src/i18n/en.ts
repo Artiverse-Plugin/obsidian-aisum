@@ -175,6 +175,7 @@ export const en: Messages = {
 		'No usable subtitles. Possible reasons: the video has no CC subtitles; AI subtitles require a logged-in cookie (configure one in the settings and retry); or the API returned no subtitle list.',
 	errTrackPick: 'Failed to pick a subtitle track; the API data looks abnormal',
 	errSubtitleEmpty: 'Subtitle content is empty (the API structure may have changed, or subtitles are not generated yet)',
+	errPageNotFound: 'Requested page not found: P{{page}} (this video has {{total}} pages)',
 
 	// LLM service
 	errNoBaseUrl: 'API base URL is not configured; set it in the plugin settings',
@@ -252,6 +253,9 @@ export const en: Messages = {
 	settingsAutoSave: 'Auto save',
 	settingsAutoSaveDesc:
 		'Save to the vault automatically when done; otherwise use "Save to vault"',
+	settingsOpenAfterSave: 'Open note after save',
+	settingsOpenAfterSaveDesc:
+		'Open the saved note in a new tab; always skipped during batch runs to avoid flooding tabs',
 	settingsConflict: 'File conflict strategy',
 	settingsConflictDesc: 'How to handle when the target file already exists',
 	conflictOverwrite: 'Overwrite',

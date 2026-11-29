@@ -166,6 +166,7 @@ export const zh = {
 		'未找到可用字幕。可能原因：视频没有 CC 字幕；AI 字幕需要登录态（可在设置中配置 Bilibili Cookie 后重试）；或接口未返回字幕列表。',
 	errTrackPick: '字幕轨道选择失败，接口返回数据异常',
 	errSubtitleEmpty: '字幕内容为空（接口结构可能已变更或字幕尚未生成）',
+	errPageNotFound: '未找到指定的分P：P{{page}}（该视频共 {{total}} 个分P）',
 
 	// LLM 服务
 	errNoBaseUrl: '未配置 API Base URL，请在插件设置中填写',
@@ -235,6 +236,8 @@ export const zh = {
 	settingsEmbedCoverDesc: '在笔记标题下方嵌入视频封面（远程图片，阅读视图需联网加载）',
 	settingsAutoSave: '自动保存',
 	settingsAutoSaveDesc: '总结完成后自动保存到 vault；关闭后需手动点击“保存到 vault”',
+	settingsOpenAfterSave: '保存后打开笔记',
+	settingsOpenAfterSaveDesc: '保存成功后在新标签页打开笔记；批量总结期间始终不打开，避免刷出大量标签页',
 	settingsConflict: '文件冲突策略',
 	settingsConflictDesc: '目标文件已存在时的处理方式',
 	conflictOverwrite: '覆盖',

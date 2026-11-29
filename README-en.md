@@ -12,9 +12,9 @@ Paste a Bilibili video link or BV id and the plugin automatically fetches video 
 - Input support: full video URLs (with query params), `b23.tv` short links, plain BV ids
 - Manual transcript fallback: switch to "Manual transcript" mode and paste a transcript to produce the same structured summary note (works for subtitle-less videos, podcasts and lectures)
 - Multiple API profiles: maintain several "URL + key + model" sets and switch in the settings (keys stored locally only)
-- Batch summarization: paste multiple links at once; they are processed sequentially, a queue panel shows per-item status, failed items retry with one click, and you can cancel anytime
+- Batch summarization: paste multiple links at once; they are processed sequentially, a queue panel shows per-item status, failed items retry with one click, and you can cancel anytime. Notes saved during a batch are not opened automatically, avoiding a flood of tabs
 - Automatic video metadata: title, author, publish date, duration, cover, etc.
-- Multi-part (multi-P) videos: when multiple parts are detected, switch parts in-page and re-summarize with one click
+- Multi-part (multi-P) videos: when multiple parts are detected, switch parts in-page and re-summarize with one click; the `?p=N` parameter in the link selects that part automatically (a clear error is shown if the part does not exist)
 - Automatic subtitles (CC / AI subtitles) joined in chronological order as `[mm:ss] content` plain text; switch tracks in-page when multiple tracks exist
 - Long-subtitle chunking: key points distilled concurrently (3-way), then merged into the final summary to stay within model context
 - Streaming output: watch the summary as it is generated (falls back to a single response automatically if the provider doesn't support streaming; the connection is closed on streaming idle timeout)
@@ -69,6 +69,7 @@ The settings tab contains the following options (stored in local `data.json`, wh
 | Embed cover image | off | Embed the remote cover under the note title (loads online in reading view) |
 | Note tags | empty | Comma-separated custom tags; empty = defaults based on the interface language (`ai-summary, bilibili, 视频笔记`) |
 | Auto save | on | Save to the vault automatically when the summary is ready |
+| Open note after save | on | Open the saved note in a new tab; always skipped during batch runs |
 | File conflict strategy | append timestamp | Overwrite / append timestamp / ask |
 | Bilibili cookie | empty | Optional; for login-only content such as AI subtitles, with a one-click validity test |
 | Streaming output | on | Show the summary as it is generated |
@@ -86,7 +87,7 @@ Privacy notes:
 3. Paste a Bilibili video link (e.g. `https://www.bilibili.com/video/BV1xx411c7mD?p=1`), a `b23.tv` short link or a plain BV id; paste multiple links at once for batch summarization; subtitle-less content can be summarized via the "Manual transcript" mode
 4. Click **Summarize**; the page shows: parsing input → fetching metadata → fetching subtitles → summarizing (long subtitles show segment progress). Click **Cancel** to abort anytime
 5. When finished, the page shows video metadata and a Markdown preview; multi-part videos and multiple subtitle tracks show switch bars — click to re-summarize with the new part / track
-6. With auto save on, the note is written to the vault directly (if an existing summary for the same video is found, you are asked to update it or save as a new file); otherwise click **Save to vault**
+6. With auto save on, the note is written to the vault directly (if an existing summary for the same video is found, you are asked to update it or save as a new file); otherwise click **Save to vault**. Whether the note opens automatically follows the "Open note after save" setting (always skipped during batch runs)
 7. The generated note opens in a new tab after saving
 
 External entry: open `obsidian://bilibili-aisum?input=<video link or BV id>` (URL-encoded) from anywhere, e.g. a browser bookmarklet:
@@ -150,8 +151,6 @@ Other than the above, the plugin sends no data anywhere else.
 
 ## Planned (not implemented)
 
-- Manual subtitle/transcript pasting as a fallback
-- Multiple AI provider profiles
 - Obsidian 1.13 declarative settings API adoption (pending the official typings update)
 
 ## Development

@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
+	applyRequestedPage,
 	extractJsonAfterMarker,
 	mapApiError,
 	parseB23Code,
 	parseBatchInputs,
 	parseBvidFromInput,
+	parsePageParam,
 	pickSubtitleTrack,
 	toVideoMeta,
 } from './bilibili';
+import type { VideoResource } from './bilibili';
 import type { SubtitleTrack } from '../types';
 
 function track(lan: string, isAi = false): SubtitleTrack {
@@ -33,6 +36,58 @@ describe('parseB23Code', () => {
 	});
 	it('非短链返回 null', () => {
 		expect(parseB23Code('https://www.bilibili.com/video/BV1abcDEFghi')).toBeNull();
+	});
+});
+
+describe('parsePageParam', () => {
+	it('解析 URL 中的 ?p= / &p= 参数', () => {
+		expect(parsePageParam('https://www.bilibili.com/video/BV1abcDEFghi?p=3')).toBe(3);
+		expect(parsePageParam('https://www.bilibili.com/video/BV1abcDEFghi/?spm=x&p=12&t=1')).toBe(12);
+		expect(parsePageParam('https://b23.tv/BV1abcDEFghi?p=1')).toBe(1);
+	});
+	it('无参数、非法值或形近参数返回 null', () => {
+		expect(parsePageParam('BV1abcDEFghi')).toBeNull();
+		expect(parsePageParam('https://www.bilibili.com/video/BV1abcDEFghi/')).toBeNull();
+		expect(parsePageParam('https://www.bilibili.com/video/BV1abcDEFghi?page=3')).toBeNull();
+		expect(parsePageParam('https://www.bilibili.com/video/BV1abcDEFghi?p=0')).toBeNull();
+		expect(parsePageParam('https://www.bilibili.com/video/BV1abcDEFghi?p=')).toBeNull();
+	});
+});
+
+describe('applyRequestedPage', () => {
+	function multiPageResource(): VideoResource {
+		const raw = {
+			bvid: 'BV1abcDEFghi',
+			title: '标题',
+			cid: 42,
+			pages: [
+				{ cid: 42, page: 1, part: '第一P' },
+				{ cid: 99, page: 2, part: '第二P' },
+				{ cid: 55, page: 3, part: '第三P' },
+			],
+		};
+		const resource = toVideoMeta(raw, 'BV1abcDEFghi');
+		if (!resource) throw new Error('fixture 解析失败');
+		return resource;
+	}
+	it('未提供分P参数时保持主 cid', () => {
+		expect(applyRequestedPage(multiPageResource()).cid).toBe(42);
+		expect(applyRequestedPage(multiPageResource(), undefined).cid).toBe(42);
+	});
+	it('指定分P时切换到对应 cid', () => {
+		expect(applyRequestedPage(multiPageResource(), 3).cid).toBe(55);
+		expect(applyRequestedPage(multiPageResource(), 1).cid).toBe(42);
+	});
+	it('分P不存在时抛出明确错误（不静默回退 P1）', () => {
+		expect(() => applyRequestedPage(multiPageResource(), 5)).toThrow(/P5/);
+	});
+	it('非法分P值（0/负数）按未提供处理', () => {
+		expect(() => applyRequestedPage(multiPageResource(), 0)).not.toThrow();
+	});
+	it('单P视频指定不存在的分P同样报错', () => {
+		const single = toVideoMeta({ title: 'T', cid: 7 }, 'BV1abcDEFghi');
+		if (!single) throw new Error('fixture 解析失败');
+		expect(() => applyRequestedPage(single, 2)).toThrow(/P2/);
 	});
 });
 

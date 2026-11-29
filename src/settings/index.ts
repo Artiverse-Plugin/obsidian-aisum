@@ -314,6 +314,16 @@ export class AiSummarySettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
+			.setName(t('settingsOpenAfterSave'))
+			.setDesc(t('settingsOpenAfterSaveDesc'))
+			.addToggle((toggle) =>
+				toggle.setValue(settings.openNoteAfterSave).onChange(async (value) => {
+					this.plugin.settings.openNoteAfterSave = value;
+					await this.plugin.saveSettings();
+				}),
+			);
+
+		new Setting(containerEl)
 			.setName(t('settingsConflict'))
 			.setDesc(t('settingsConflictDesc'))
 			.addDropdown((dropdown) =>
