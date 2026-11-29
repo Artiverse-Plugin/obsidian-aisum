@@ -1,22 +1,28 @@
-# vscode
-.vscode 
-
-# Intellij
-*.iml
-.idea
-
-# npm
-node_modules
-
-# Don't include the compiled main.js file in the repo.
-# They should be uploaded to GitHub releases instead.
+# Build artifacts — distributed via GitHub releases, not committed
 main.js
-
-# Exclude sourcemaps
 *.map
 
-# obsidian
+# Dependencies
+node_modules/
+
+# Plugin runtime data (local settings, may contain API keys)
 data.json
 
-# Exclude macOS Finder (System Explorer) View States
+# Editors
+.vscode/
+.idea/
+*.iml
+
+# OS
 .DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs and incremental build caches
+*.log
+*.tsbuildinfo
+
+# other
+.workbuddy/
+.zcode/
+.trae/
