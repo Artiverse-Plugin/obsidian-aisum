@@ -1,14 +1,8 @@
 import { t } from '../i18n';
+import type { HistoryEntry } from '../services/history';
 import { truncate } from '../utils/text';
 
-export interface HistoryEntry {
-	title: string;
-	bvid: string;
-	/** 已保存笔记的 vault 路径；未保存时缺失 */
-	path?: string;
-}
-
-/** 会话历史面板（最新在最上）；条目点击交给回调处理 */
+/** 会话历史面板（最新在最上）；条目点击交给回调处理。数据来自 vault 派生，跨会话可用 */
 export class HistoryPanelView {
 	private readonly container: HTMLElement;
 	private readonly onOpen: (entry: HistoryEntry) => void;
@@ -26,10 +20,10 @@ export class HistoryPanelView {
 		const container = this.container;
 		container.empty();
 		container.createEl('h3', { text: t('historyTitle') });
-		for (const entry of [...entries].reverse()) {
+		for (const entry of entries) {
 			const item = container.createEl('button', { cls: 'aisum-history-item', attr: { type: 'button' } });
 			item.createSpan({ cls: 'aisum-history-item-title', text: truncate(entry.title, 40) });
-			item.createSpan({ cls: 'aisum-history-item-hint', text: entry.path ?? t('historyRerun') });
+			item.createSpan({ cls: 'aisum-history-item-hint', text: entry.path });
 			item.addEventListener('click', () => this.onOpen(entry));
 		}
 		container.show();

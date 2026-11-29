@@ -1,0 +1,41 @@
+import { describe, expect, it } from 'vitest';
+import { buildAnkiCsv, parseAnkiCards } from './anki';
+
+describe('parseAnkiCards', () => {
+	it('解析中文「关键概念」章节的列表项', () => {
+		const summary = [
+			'## 一句话摘要',
+			'- 摘要内容',
+			'## 关键概念',
+			'- Transformer：基于自注意力机制的模型架构',
+			'- 注意力机制：让模型动态关注输入的不同部分',
+			'## 金句',
+		].join('\n');
+		expect(parseAnkiCards(summary)).toEqual([
+			{ front: 'Transformer', back: '基于自注意力机制的模型架构' },
+			{ front: '注意力机制', back: '让模型动态关注输入的不同部分' },
+		]);
+	});
+	it('解析英文 Key concepts 章节（大小写不敏感）', () => {
+		const summary = '## key CONCEPTS\n- attention: dynamic weighting of inputs';
+		expect(parseAnkiCards(summary)).toEqual([{ front: 'attention', back: 'dynamic weighting of inputs' }]);
+	});
+	it('章节后的其他标题终止采集', () => {
+		const summary = '## 关键概念\n- A：B\n## 详细总结\n- C：D';
+		expect(parseAnkiCards(summary)).toEqual([{ front: 'A', back: 'B' }]);
+	});
+	it('缺少冒号分隔的行跳过；无章节返回空', () => {
+		expect(parseAnkiCards('## 关键概念\n- 无法拆分的一行\n- ok：yes')).toEqual([{ front: 'ok', back: 'yes' }]);
+		expect(parseAnkiCards('没有章节')).toEqual([]);
+	});
+});
+
+describe('buildAnkiCsv', () => {
+	it('输出导入指令头与 Pipe 分隔行', () => {
+		const csv = buildAnkiCsv([
+			{ front: '术语', back: '解释' },
+			{ front: 'a|b', back: 'x\ny' },
+		]);
+		expect(csv).toBe('#separator:Pipe\n#html:false\n术语|解释\na｜b|x y\n');
+	});
+});

@@ -45,6 +45,17 @@ export function toChatParams(settings: AiSummarySettings): ChatParams {
 	};
 }
 
+/** 新版 OpenAI 推理模型（o 系列 / gpt-5 系）要求 max_completion_tokens；其余沿用 max_tokens 以兼容大多数服务商 */
+export function applyMaxTokens(body: Record<string, unknown>, maxTokens: number, model: string): void {
+	const normalized = Math.floor(maxTokens);
+	if (normalized <= 0) return;
+	if (/^(o[1-9]\b|o[1-9]-|gpt-5)/i.test(model.trim())) {
+		body.max_completion_tokens = normalized;
+	} else {
+		body.max_tokens = normalized;
+	}
+}
+
 function normalizeBaseUrl(url: string): string {
 	return url.trim().replace(/\/+$/, '');
 }
@@ -86,7 +97,7 @@ function extractServerError(json: unknown, fallback: string): string {
 }
 
 function mapHttpStatus(status: number, serverMessage: string): string {
-	const message = serverMessage ? `${t('errBiliMessageSuffix')}${serverMessage}` : '';
+	const message = serverMessage ? `${t('messageSuffix')}${serverMessage}` : '';
 	switch (true) {
 		case status === 401 || status === 403:
 			return t('errAuth', { status, message });
@@ -113,9 +124,7 @@ async function sendRequest(
 		messages,
 		temperature: Math.min(2, Math.max(0, params.temperature)),
 	};
-	if (params.maxTokens > 0) {
-		body.max_tokens = Math.floor(params.maxTokens);
-	}
+	applyMaxTokens(body, params.maxTokens, params.model);
 
 	try {
 		throwIfCancelled(signal);
@@ -136,7 +145,7 @@ async function sendRequest(
 		return { status: response.status, text: response.text };
 	} catch (error) {
 		if (error instanceof CancelledError) throw error;
-		throw new LlmError(`${t('errLlmNetwork')}${t('errBiliMessageSuffix')}${describeError(error)}`, true);
+		throw new LlmError(`${t('errLlmNetwork')}${t('messageSuffix')}${describeError(error)}`, true);
 	}
 }
 
@@ -215,9 +224,7 @@ export async function streamChatCompletion(
 		temperature: Math.min(2, Math.max(0, params.temperature)),
 		stream: true,
 	};
-	if (params.maxTokens > 0) {
-		body.max_tokens = Math.floor(params.maxTokens);
-	}
+	applyMaxTokens(body, params.maxTokens, params.model);
 
 	let received = false;
 	return withRetry(
@@ -245,7 +252,7 @@ export async function streamChatCompletion(
 			} catch (error) {
 				if (signal?.aborted) throw new CancelledError();
 				if (error instanceof CancelledError) throw error;
-				throw new LlmError(`${t('errLlmNetwork')}${t('errBiliMessageSuffix')}${describeError(error)}`, true);
+				throw new LlmError(`${t('errLlmNetwork')}${t('messageSuffix')}${describeError(error)}`, true);
 			}
 
 			if (!response.ok) {
@@ -344,7 +351,7 @@ export async function streamChatCompletion(
 				if (signal?.aborted) throw new CancelledError();
 				if (error instanceof CancelledError) throw error;
 				if (error instanceof LlmError) throw error;
-				throw new LlmError(`${t('errLlmNetwork')}${t('errBiliMessageSuffix')}${describeError(error)}`, !received);
+				throw new LlmError(`${t('errLlmNetwork')}${t('messageSuffix')}${describeError(error)}`, !received);
 			}
 			if (idleTimer !== undefined) window.clearTimeout(idleTimer);
 

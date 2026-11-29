@@ -118,11 +118,11 @@ function mapApiError(code: number, message: string): string {
 		return t('errVideoPrivate');
 	}
 	if (code === -400) {
-		return `${t('errBiliBadRequest', { message: '' })}${message ? `${t('errBiliMessageSuffix')}${message}` : ''}`;
+		return `${t('errBiliBadRequest', { message: '' })}${message ? `${t('messageSuffix')}${message}` : ''}`;
 	}
 	return t('errBiliGeneric', {
 		code,
-		message: message ? `${t('errBiliMessageSuffix')}${message}` : '',
+		message: message ? `${t('messageSuffix')}${message}` : '',
 	});
 }
 

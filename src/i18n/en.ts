@@ -105,6 +105,12 @@ export const en: Messages = {
 	settingsNoteTagsDesc: 'Comma-separated; empty = defaults based on the interface language',
 	defaultVideoTag: 'video-note',
 
+	// Anki export
+	btnAnki: 'Export Anki',
+	noticeAnkiSaved: 'Anki cards exported to {{path}} (Pipe-separated; import from Anki)',
+	noticeAnkiEmpty: 'No "Key concepts" section found in the summary; nothing to export',
+	errAnkiPrefix: 'Anki export failed: ',
+
 	// Modals
 	conflictTitle: 'File already exists',
 	conflictPrompt: 'The target file exists. Choose how to save:',
@@ -138,7 +144,7 @@ export const en: Messages = {
 	errVideoPrivate: 'The video is visible only to its uploader',
 	errBiliBadRequest: 'Bilibili request error{{message}}',
 	errBiliGeneric: 'Bilibili API error (code={{code}}){{message}}',
-	errBiliMessageSuffix: ': ',
+	messageSuffix: ': ',
 	errMetaParseApi: 'Could not parse video metadata from the API response; its structure may have changed',
 	errBiliPageBlocked: 'The video page returned abnormal content; it may be blocked by risk control',
 	errMetaParsePage: 'Could not parse video metadata from the page; its structure may have changed',

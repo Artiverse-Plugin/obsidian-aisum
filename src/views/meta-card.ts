@@ -88,6 +88,7 @@ export class MetaCardView {
 			const chip = row.createEl('button', {
 				cls: 'aisum-track-chip' + (isActive(item) ? ' aisum-track-chip-active' : ''),
 				text: chipText(item),
+				attr: { type: 'button' },
 			});
 			chip.addEventListener('click', () => onClick(item));
 		}

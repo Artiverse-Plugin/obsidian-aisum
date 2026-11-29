@@ -1,6 +1,7 @@
 import { ItemView, MarkdownRenderer, Notice, TFile, type WorkspaceLeaf } from 'obsidian';
 import { t } from '../i18n';
 import type AiSummaryPlugin from '../main';
+import { buildAnkiCsv, parseAnkiCards } from '../services/anki';
 import {
 	BilibiliError,
 	fetchResourceByBvid,
@@ -11,9 +12,10 @@ import {
 import { fetchDanmaku } from '../services/danmaku';
 import { summarizeVideo } from '../services/llm';
 import { getConfigError, toChatParams } from '../services/openai-client';
-import { saveSummaryToFile } from '../services/markdown';
+import { saveAnkiCsv, saveSummaryToFile } from '../services/markdown';
 import type { ExistingSummaryChoice, SaveOutcome } from '../services/markdown';
 import { resolveBatchBvids, runBatchQueue } from '../services/queue';
+import { getRecentSummaries } from '../services/history';
 import { askExistingSummary } from '../ui/ConfirmModal';
 import { VIEW_TYPE_AI_SUMMARY } from '../types';
 import type {
@@ -27,7 +29,7 @@ import type {
 import { CancelledError } from '../utils/net';
 import { describeError, linkifyTimestamps } from '../utils/text';
 import { HistoryPanelView } from './history-panel';
-import type { HistoryEntry } from './history-panel';
+import type { HistoryEntry } from '../services/history';
 import { MetaCardView } from './meta-card';
 import { QueuePanelView } from './queue-panel';
 import type { QueueItem } from './queue-panel';
@@ -58,7 +60,7 @@ function statusLabel(stage: Exclude<SummaryStage, 'idle'>): string {
 /** 流式预览的刷新间隔（毫秒）：避免每个增量都触发 DOM 更新 */
 const STREAM_RENDER_INTERVAL_MS = 200;
 
-/** 会话历史上限 */
+/** 历史面板条目上限 */
 const HISTORY_LIMIT = 8;
 
 /** “AI 总结”独立页面视图：负责流程编排与状态呈现，DOM 结构与卡片由组件承担 */
@@ -75,8 +77,6 @@ export class SummaryView extends ItemView {
 	private activePageCid: number | null = null;
 	/** 当前视频的弹幕采样文本（禁用或获取失败时为 null） */
 	private danmakuText: string | null = null;
-	/** 本次会话的总结历史（最新在末尾） */
-	private history: HistoryEntry[] = [];
 	/** 当前批量的队列状态（批量进行与结束后展示，可重试失败项） */
 	private queueItems: QueueItem[] = [];
 	/** 「应用到全部」策略：批量中首次选择后不再询问；新任务开始时重置 */
@@ -111,6 +111,7 @@ export class SummaryView extends ItemView {
 
 	async onOpen(): Promise<void> {
 		this.render();
+		void this.refreshHistory();
 	}
 
 	async onClose(): Promise<void> {
@@ -129,6 +130,9 @@ export class SummaryView extends ItemView {
 			},
 			onSave: () => {
 				if (this.lastResult && !this.running) void this.save();
+			},
+			onAnki: () => {
+				if (this.lastResult && !this.running) void this.exportAnki();
 			},
 			onInputEnter: () => {
 				if (!this.running) void this.run();
@@ -225,6 +229,7 @@ export class SummaryView extends ItemView {
 		this.dom.previewEl.hide();
 		this.dom.previewEl.empty();
 		this.dom.saveButtonEl.disabled = true;
+		this.dom.ankiButtonEl.disabled = true;
 		const notes: string[] = [];
 
 		try {
@@ -297,7 +302,7 @@ export class SummaryView extends ItemView {
 			this.showError(
 				t('batchFailuresTemplate', {
 					list: result.failures
-						.map((failure) => `${failure.bvid}${t('errBiliMessageSuffix')}${failure.message}`)
+						.map((failure) => `${failure.bvid}${t('messageSuffix')}${failure.message}`)
 						.join('\n'),
 				}),
 			);
@@ -476,16 +481,13 @@ export class SummaryView extends ItemView {
 		};
 		await this.renderPreview();
 		this.dom.saveButtonEl.disabled = false;
+		this.dom.ankiButtonEl.disabled = false;
 		this.setStatus('success', t('statusDoneFull'));
 
 		if (settings.autoSave) {
-			const saved = await this.save();
-			this.history.push({ title: meta.title, bvid: meta.bvid, path: saved?.path });
-		} else {
-			this.history.push({ title: meta.title, bvid: meta.bvid });
+			await this.save();
 		}
-		if (this.history.length > HISTORY_LIMIT) this.history.shift();
-		this.historyPanel.render(this.history);
+		void this.refreshHistory();
 	}
 
 	/** 统一处理 run/switchPage/switchTrack 的失败：取消视为中性状态，其余展示错误 */
@@ -537,18 +539,44 @@ export class SummaryView extends ItemView {
 		}
 	}
 
-	private async openHistoryEntry(entry: HistoryEntry): Promise<void> {
-		if (entry.path) {
-			const file = this.app.vault.getAbstractFileByPath(entry.path);
-			if (file instanceof TFile) {
-				await this.app.workspace.getLeaf('tab').openFile(file);
-				return;
-			}
+	/** 从 vault 派生并渲染最近总结历史（跨会话可用） */
+	private async refreshHistory(): Promise<void> {
+		try {
+			this.historyPanel.render(await getRecentSummaries(this.app, HISTORY_LIMIT));
+		} catch {
+			// 历史加载失败不影响主流程
 		}
-		// 未保存或文件已不存在：重新填入并总结
+	}
+
+	private async openHistoryEntry(entry: HistoryEntry): Promise<void> {
+		const file = this.app.vault.getAbstractFileByPath(entry.path);
+		if (file instanceof TFile) {
+			await this.app.workspace.getLeaf('tab').openFile(file);
+			return;
+		}
+		// 文件已被移动/删除：重新填入并总结
 		if (!this.running) {
 			this.dom.inputEl.value = entry.bvid;
 			void this.run();
+		}
+	}
+
+	/** 将当前总结的关键概念导出为 Anki 可导入 CSV */
+	private async exportAnki(): Promise<void> {
+		if (!this.lastResult || this.running) return;
+		this.dom.ankiButtonEl.disabled = true;
+		try {
+			const cards = parseAnkiCards(this.lastResult.summary);
+			if (cards.length === 0) {
+				new Notice(t('noticeAnkiEmpty'));
+				return;
+			}
+			const path = await saveAnkiCsv(this.app, this.plugin.settings, this.lastResult.meta, buildAnkiCsv(cards));
+			new Notice(t('noticeAnkiSaved', { path }));
+		} catch (error) {
+			new Notice(`${t('errAnkiPrefix')}${describeError(error)}`, 8000);
+		} finally {
+			this.dom.ankiButtonEl.disabled = !this.lastResult || this.running;
 		}
 	}
 

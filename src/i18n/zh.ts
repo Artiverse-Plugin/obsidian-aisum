@@ -99,6 +99,12 @@ export const zh = {
 	settingsNoteTagsDesc: '逗号分隔；留空时按界面语言使用默认标签',
 	defaultVideoTag: '视频笔记',
 
+	// Anki 导出
+	btnAnki: '导出 Anki',
+	noticeAnkiSaved: 'Anki 卡片已导出到 {{path}}（分隔符 Pipe，可在 Anki 导入）',
+	noticeAnkiEmpty: '未在总结中找到「关键概念」内容，无法生成卡片',
+	errAnkiPrefix: 'Anki 导出失败：',
+
 	// 弹窗
 	conflictTitle: '文件已存在',
 	conflictPrompt: '目标文件已存在，选择保存方式：',
@@ -131,7 +137,7 @@ export const zh = {
 	errVideoPrivate: '视频仅 UP 主自己可见，无法获取',
 	errBiliBadRequest: 'Bilibili 接口请求错误{{message}}',
 	errBiliGeneric: 'Bilibili 接口返回错误（code={{code}}）{{message}}',
-	errBiliMessageSuffix: '：',
+	messageSuffix: '：',
 	errMetaParseApi: '无法从 Bilibili 接口返回中解析视频元数据，接口结构可能已变更',
 	errBiliPageBlocked: '视频页面返回内容异常，可能被风控拦截',
 	errMetaParsePage: '无法从视频页面解析视频元数据，页面结构可能已变更',

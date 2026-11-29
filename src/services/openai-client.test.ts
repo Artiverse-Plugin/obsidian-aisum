@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { extractSseDelta, getConfigError } from './openai-client';
+import { applyMaxTokens, extractSseDelta, getConfigError } from './openai-client';
 import type { ChatParams } from './openai-client';
 
 describe('getConfigError', () => {
@@ -36,5 +36,28 @@ describe('extractSseDelta', () => {
 	});
 	it('非 JSON payload 返回空', () => {
 		expect(extractSseDelta('data: not-json')).toBe('');
+	});
+});
+
+describe('applyMaxTokens', () => {
+	it('常规模型使用 max_tokens', () => {
+		const body: Record<string, unknown> = {};
+		applyMaxTokens(body, 4096, 'gpt-4o-mini');
+		expect(body.max_tokens).toBe(4096);
+		expect(body.max_completion_tokens).toBeUndefined();
+	});
+	it('o 系列与 gpt-5 系模型使用 max_completion_tokens', () => {
+		for (const model of ['o1', 'o3-mini', 'O4-MINI', 'gpt-5', 'gpt-5-mini']) {
+			const body: Record<string, unknown> = {};
+			applyMaxTokens(body, 2048, model);
+			expect(body.max_completion_tokens).toBe(2048);
+			expect(body.max_tokens).toBeUndefined();
+		}
+	});
+	it('maxTokens 非正数时不写入任何参数', () => {
+		const body: Record<string, unknown> = {};
+		applyMaxTokens(body, 0, 'gpt-4o-mini');
+		expect(body.max_tokens).toBeUndefined();
+		expect(body.max_completion_tokens).toBeUndefined();
 	});
 });

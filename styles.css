@@ -12,6 +12,10 @@
 	--aisum-green: #34c759; /* iOS systemGreen */
 	--aisum-orange: #ff9500; /* iOS systemOrange */
 	--aisum-red: #ff3b30; /* iOS systemRed */
+	/* 派生色：随明暗主题的强调色自动重算 */
+	--aisum-accent-strong: color-mix(in srgb, var(--aisum-accent) 86%, #000);
+	--aisum-accent-tint: color-mix(in srgb, var(--aisum-accent) 12%, transparent);
+	--aisum-accent-tint-hover: color-mix(in srgb, var(--aisum-accent) 20%, transparent);
 	--aisum-radius-card: 16px;
 	--aisum-radius-control: 12px;
 }
@@ -164,16 +168,16 @@ body.theme-dark .aisum-conflict-buttons {
 
 .aisum-root .aisum-btn-primary:hover:not(:disabled),
 .aisum-root .aisum-btn-primary.mod-cta:hover:not(:disabled) {
-	background: color-mix(in srgb, var(--aisum-accent) 86%, #000);
+	background: var(--aisum-accent-strong);
 }
 
 .aisum-root .aisum-btn-secondary {
-	background: color-mix(in srgb, var(--aisum-accent) 12%, transparent);
+	background: var(--aisum-accent-tint);
 	color: var(--aisum-accent);
 }
 
 .aisum-root .aisum-btn-secondary:hover:not(:disabled) {
-	background: color-mix(in srgb, var(--aisum-accent) 20%, transparent);
+	background: var(--aisum-accent-tint-hover);
 }
 
 /* 运行中主按钮切换为“取消总结”：红色着色 */
@@ -480,16 +484,16 @@ body.theme-dark .aisum-conflict-buttons {
 }
 
 .aisum-conflict-buttons .aisum-existing-update:hover {
-	background: color-mix(in srgb, var(--aisum-accent) 86%, #000);
+	background: var(--aisum-accent-strong);
 }
 
 .aisum-conflict-buttons .aisum-existing-new {
-	background: color-mix(in srgb, var(--aisum-accent) 12%, transparent);
+	background: var(--aisum-accent-tint);
 	color: var(--aisum-accent);
 }
 
 .aisum-conflict-buttons .aisum-existing-new:hover {
-	background: color-mix(in srgb, var(--aisum-accent) 20%, transparent);
+	background: var(--aisum-accent-tint-hover);
 }
 
 .aisum-conflict-buttons .aisum-existing-cancel {

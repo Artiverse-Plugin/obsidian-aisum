@@ -7,6 +7,8 @@ export interface SummaryDomHandlers {
 	onRun: () => void;
 	/** 保存按钮 */
 	onSave: () => void;
+	/** Anki 导出按钮 */
+	onAnki: () => void;
 	/** 输入框回车 */
 	onInputEnter: () => void;
 }
@@ -19,6 +21,7 @@ export class SummaryDom {
 	readonly inputEl: HTMLInputElement;
 	readonly runButtonEl: HTMLButtonElement;
 	readonly saveButtonEl: HTMLButtonElement;
+	readonly ankiButtonEl: HTMLButtonElement;
 	readonly statusEl: HTMLElement;
 	readonly errorEl: HTMLElement;
 	readonly metaEl: HTMLElement;
@@ -57,14 +60,23 @@ export class SummaryDom {
 		this.runButtonEl = buttonRow.createEl('button', {
 			text: t('btnStart'),
 			cls: 'aisum-btn aisum-btn-primary mod-cta',
+			attr: { type: 'button' },
 		});
 		this.runButtonEl.addEventListener('click', () => handlers.onRun());
 		this.saveButtonEl = buttonRow.createEl('button', {
 			text: t('btnSave'),
 			cls: 'aisum-btn aisum-btn-secondary',
+			attr: { type: 'button' },
 		});
 		this.saveButtonEl.disabled = true;
 		this.saveButtonEl.addEventListener('click', () => handlers.onSave());
+		this.ankiButtonEl = buttonRow.createEl('button', {
+			text: t('btnAnki'),
+			cls: 'aisum-btn aisum-btn-secondary',
+			attr: { type: 'button' },
+		});
+		this.ankiButtonEl.disabled = true;
+		this.ankiButtonEl.addEventListener('click', () => handlers.onAnki());
 
 		this.statusEl = wrap.createDiv({ cls: 'aisum-status aisum-status-idle' });
 		this.errorEl = wrap.createDiv({ cls: 'aisum-error' });

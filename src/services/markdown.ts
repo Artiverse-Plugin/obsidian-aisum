@@ -258,3 +258,23 @@ export async function saveSummaryToFile(
 	await app.vault.create(normalizePath(path), content);
 	return { path: normalizePath(path), action: 'created' };
 }
+
+/** 保存 Anki 导入用 CSV（与总结同目录、同文件名主体；同名直接覆盖——CSV 为可再生成的派生数据） */
+export async function saveAnkiCsv(
+	app: App,
+	settings: AiSummarySettings,
+	meta: VideoMeta,
+	csv: string,
+): Promise<string> {
+	const dir = normalizeOutputDir(settings.outputDir);
+	await ensureFolder(app, dir);
+	const base = buildBaseName(meta);
+	const path = dir ? `${normalizePath(dir)}/${base}-anki.csv` : `${base}-anki.csv`;
+	const existing = app.vault.getAbstractFileByPath(path);
+	if (existing instanceof TFile) {
+		await app.vault.modify(existing, csv);
+		return path;
+	}
+	await app.vault.create(path, csv);
+	return path;
+}

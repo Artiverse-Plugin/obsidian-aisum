@@ -16,10 +16,12 @@ Paste a Bilibili video link or BV id and the plugin automatically fetches video 
 - Automatic subtitles (CC / AI subtitles) joined in chronological order as `[mm:ss] content` plain text; switch tracks in-page when multiple tracks exist
 - Long-subtitle chunking: key points distilled concurrently (3-way), then merged into the final summary to stay within model context
 - Streaming output: watch the summary as it is generated (falls back to a single response automatically if the provider doesn't support streaming; the connection is closed on streaming idle timeout)
+- Parameter compatibility: newer OpenAI reasoning models (o-series / gpt-5) automatically use `max_completion_tokens`
 - Danmaku-assisted summary (experimental, off by default): danmaku sampled evenly over time as supplementary viewer-reaction context
-- Session history: review summaries from the current session in-page; open saved notes or re-summarize with one click
+- History: recent summaries derived from the vault (available across sessions); open a note or re-summarize with one click
 - Structured Markdown output: one-line summary / key points / detailed summary / chapter notes / key concepts / quotes / action items
 - Timestamps in chapter notes are automatically converted into clickable video jump links (`?t=seconds`)
+- One-click Anki export: builds a Pipe-separated CSV from the "Key concepts" section (importable in Anki 2.1.55+)
 - Optional YAML frontmatter (title, source, BV id, author, publish date, duration, link, model, etc.) plus `pubdate` / `duration_seconds` numeric fields for Dataview sorting and aggregation
 - Optional cover image embedded under the note title
 - Custom note tags (empty = defaults based on the interface language); an English default prompt template is used when the interface language is English
