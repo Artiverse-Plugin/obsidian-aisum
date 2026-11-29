@@ -78,8 +78,3 @@ export function populateValidatedSetting(setting: Setting, options: ValidatedSet
 	});
 	return setting;
 }
-
-/** 构建带校验的设置项：输入不合法时高亮输入框并内联提示，且不触发保存 */
-export function addValidatedSetting(parent: HTMLElement, options: ValidatedSettingOptions): Setting {
-	return populateValidatedSetting(new Setting(parent), options);
-}

@@ -20,7 +20,7 @@ import {
 	switchPromptPreset,
 	switchProvider,
 } from './profiles';
-import { numberValidator, toNumberOrNull } from './helpers';
+import { numberValidator, populateValidatedSetting, toNumberOrNull } from './helpers';
 
 // 示例值以常量形式引用（默认配置与占位提示共用）
 const EXAMPLE_BASE_URL = DEFAULT_SETTINGS.apiBaseUrl;
@@ -195,47 +195,56 @@ function buildModel(setting: Setting, tab: AiSummarySettingTab): void {
 }
 
 function buildTemperature(setting: Setting, tab: AiSummarySettingTab): void {
-	setting.setName(t('settingsTemperature')).setDesc(t('settingsTemperatureDesc'));
-	setting.addText((text) => {
-		text.inputEl.type = 'number';
-		text.setPlaceholder('0.3').setValue(String(tab.plugin.settings.temperature));
-		text.onChange(async (value) => {
-			const problem = numberValidator({ min: 0, max: 2 })(value);
+	populateValidatedSetting(setting, {
+		name: t('settingsTemperature'),
+		desc: t('settingsTemperatureDesc'),
+		placeholder: '0.3',
+		value: String(tab.plugin.settings.temperature),
+		inputType: 'number',
+		validate: numberValidator({ min: 0, max: 2 }),
+		onValid: async (value) => {
 			const parsed = toNumberOrNull(value);
-			if (problem || parsed === null) return;
-			tab.plugin.settings.temperature = parsed;
-			await tab.plugin.saveSettings();
-		});
+			if (parsed !== null) {
+				tab.plugin.settings.temperature = parsed;
+				await tab.plugin.saveSettings();
+			}
+		},
 	});
 }
 
 function buildMaxTokens(setting: Setting, tab: AiSummarySettingTab): void {
-	setting.setName(t('settingsMaxTokens')).setDesc(t('settingsMaxTokensDesc'));
-	setting.addText((text) => {
-		text.inputEl.type = 'number';
-		text.setPlaceholder('4096').setValue(String(tab.plugin.settings.maxTokens));
-		text.onChange(async (value) => {
-			const problem = numberValidator({ min: 0, integer: true })(value);
+	populateValidatedSetting(setting, {
+		name: t('settingsMaxTokens'),
+		desc: t('settingsMaxTokensDesc'),
+		placeholder: '4096',
+		value: String(tab.plugin.settings.maxTokens),
+		inputType: 'number',
+		validate: numberValidator({ min: 0, integer: true }),
+		onValid: async (value) => {
 			const parsed = toNumberOrNull(value);
-			if (problem || parsed === null) return;
-			tab.plugin.settings.maxTokens = Math.floor(parsed);
-			await tab.plugin.saveSettings();
-		});
+			if (parsed !== null) {
+				tab.plugin.settings.maxTokens = Math.floor(parsed);
+				await tab.plugin.saveSettings();
+			}
+		},
 	});
 }
 
 function buildTimeout(setting: Setting, tab: AiSummarySettingTab): void {
-	setting.setName(t('settingsTimeout')).setDesc(t('settingsTimeoutDesc'));
-	setting.addText((text) => {
-		text.inputEl.type = 'number';
-		text.setPlaceholder('120').setValue(String(tab.plugin.settings.timeoutSeconds));
-		text.onChange(async (value) => {
-			const problem = numberValidator({ min: 1, integer: true })(value);
+	populateValidatedSetting(setting, {
+		name: t('settingsTimeout'),
+		desc: t('settingsTimeoutDesc'),
+		placeholder: '120',
+		value: String(tab.plugin.settings.timeoutSeconds),
+		inputType: 'number',
+		validate: numberValidator({ min: 1, integer: true }),
+		onValid: async (value) => {
 			const parsed = toNumberOrNull(value);
-			if (problem || parsed === null) return;
-			tab.plugin.settings.timeoutSeconds = Math.floor(parsed);
-			await tab.plugin.saveSettings();
-		});
+			if (parsed !== null) {
+				tab.plugin.settings.timeoutSeconds = Math.floor(parsed);
+				await tab.plugin.saveSettings();
+			}
+		},
 	});
 }
 

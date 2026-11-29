@@ -115,6 +115,15 @@ describe('linkifyTimestamps', () => {
 			'- [10:00](https://www.bilibili.com/video/BV1abcDEFghi/?t=600) x',
 		);
 	});
+	it('三位分钟（>99:59 长视频）同样转换', () => {
+		expect(linkifyTimestamps('- 100:30 章节要点', url, 7000)).toBe(
+			'- [100:30](https://www.bilibili.com/video/BV1abcDEFghi/?t=6030) 章节要点',
+		);
+		expect(linkifyTimestamps('- 100:30 超出时长', url, 6000)).toBe('- 100:30 超出时长');
+	});
+	it('四位分钟数不误匹配', () => {
+		expect(linkifyTimestamps('- 1234:56 比例数值', url, 999999)).toBe('- 1234:56 比例数值');
+	});
 	it('已带其他前缀的行保持原样', () => {
 		expect(linkifyTimestamps('引用：01:20 出现', url, 600)).toBe('引用：01:20 出现');
 	});

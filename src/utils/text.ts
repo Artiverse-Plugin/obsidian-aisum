@@ -101,9 +101,10 @@ export function truncate(text: string, maxLength: number): string {
 /**
  * 将行首（允许列表 / 标题前缀）的 mm:ss 或 h:mm:ss 时间戳转换为 Bilibili 跳转链接。
  * 仅处理行首形式，避免误伤正文中的比例等数字；超出视频时长的时间戳不转换。
+ * 分钟位支持三位数：formatSubtitleTimestamp 对 >99:59 的长视频输出如 100:30。
  */
 export function linkifyTimestamps(text: string, videoUrl: string, durationSeconds: number): string {
-	const pattern = /^(\s*(?:[-*]\s*|#{1,6}\s*)?)(\d{1,2}:[0-5]\d(?::[0-5]\d)?)(?=\s|$|[^0-9:])/gm;
+	const pattern = /^(\s*(?:[-*]\s*|#{1,6}\s*)?)(\d{1,3}:[0-5]\d(?::[0-5]\d)?)(?=\s|$|[^0-9:])/gm;
 	return text.replace(pattern, (match, prefix: string, timestamp: string) => {
 		const segments = timestamp.split(':').map((part) => Number(part));
 		const seconds =

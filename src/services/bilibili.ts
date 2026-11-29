@@ -400,24 +400,8 @@ export async function fetchSubtitleContent(track: SubtitleTrack, signal?: AbortS
 }
 
 /**
- * 获取视频 + 字幕轨道列表 + 按语言优先级选定的字幕内容。
- * 字幕列表为空时抛出带原因说明的错误（无 CC 字幕 / AI 字幕需登录 Cookie / 风控）。
- */
-export async function fetchBilibiliResource(
-	input: string,
-	cookie: string,
-	langPrefs: string,
-	onStage?: (stage: 'parse' | 'metadata' | 'subtitle') => void,
-	signal?: AbortSignal,
-): Promise<{ resource: VideoResource; subtitle: SubtitleResult; tracks: SubtitleTrack[]; chapters: VideoChapter[] }> {
-	onStage?.('parse');
-	const bvid = await resolveBvid(input, signal);
-	return fetchResourceByBvid(bvid, cookie, langPrefs, onStage, signal, parsePageParam(input) ?? undefined);
-}
-
-/**
- * 按 URL ?p= 参数在分P列表中定位目标分P，返回替换 cid 后的资源；
- * 指定的分P不存在时明确报错而非静默回退 P1（导出供单元测试）。
+ * 按 BV 号获取视频 + 字幕轨道列表 + 选定字幕内容 + 视频看点（批量/单视频共用）。
+ * pageNumber 为输入 URL 中 ?p= 指定的分P（仅单视频流程传入；批量队列按 BV 号组织，始终取 P1）。
  */
 export function applyRequestedPage(resource: VideoResource, pageNumber?: number): VideoResource {
 	if (!pageNumber || pageNumber < 1) return resource;
