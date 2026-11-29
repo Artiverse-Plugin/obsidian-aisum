@@ -1,11 +1,9 @@
 {
-	"id": "sample-plugin",
-	"name": "Sample Plugin",
-	"version": "1.0.0",
-	"minAppVersion": "1.0.0",
-	"description": "Demonstrates some of the capabilities of the Obsidian API.",
-	"author": "Obsidian",
-	"authorUrl": "https://obsidian.md",
-	"fundingUrl": "https://obsidian.md/pricing",
+	"id": "bilibili-ai-summary",
+	"name": "Bilibili AI Summary",
+	"version": "0.1.0",
+	"minAppVersion": "1.7.2",
+	"description": "输入 Bilibili 视频链接或 BV 号，调用 OpenAI 兼容 API 生成结构化 AI 总结，并保存为 Markdown 知识库笔记。",
+	"author": "JasonShane",
 	"isDesktopOnly": false
 }

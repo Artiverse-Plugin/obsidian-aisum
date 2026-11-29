@@ -1,92 +1,151 @@
-# Obsidian Sample Plugin
+# Bilibili AI Summary（Obsidian 插件）
 
-This is a sample plugin for Obsidian (https://obsidian.md).
+输入 Bilibili 视频链接或 BV 号，插件自动获取视频元数据与字幕，调用你配置的 OpenAI 兼容 API 生成结构化 AI 总结，并保存为 Markdown 笔记到你的 vault，作为知识库文件使用。
 
-This project uses TypeScript to provide type checking and documentation.
-The repo depends on the latest plugin API (obsidian.d.ts) in TypeScript Definition format, which contains TSDoc comments describing what it does.
+> 本项目基于 [obsidian-sample-plugin](https://github.com/obsidianmd/obsidian-sample-plugin) 二次开发，TypeScript + esbuild 构建。
 
-This sample plugin demonstrates some of the basic functionality the plugin API can do.
+## 功能
 
-- Adds a ribbon icon, which shows a Notice when clicked.
-- Adds a command "Open modal (simple)" which opens a Modal.
-- Adds a plugin setting tab to the settings page.
-- Registers a global click event and outputs a Notice on click.
-- Registers a global interval which logs 'setInterval' to the console.
+- Ribbon 图标与命令“打开 AI 总结页面”，独立 `ItemView` 页面（view type: `ai-summary-view`）
+- 输入支持：完整视频 URL（含 query 参数）、`b23.tv` 短链、纯 BV 号
+- 自动获取视频标题、作者、发布时间、时长、封面等元数据
+- 自动获取字幕（CC 字幕 / AI 字幕），按时间顺序拼接为 `[mm:ss] 内容` 纯文本
+- 长字幕自动分段：先逐块提炼要点，再汇总生成最终总结，避免超出模型上下文
+- 生成结构化 Markdown：一句话摘要 / 核心观点 / 详细总结 / 章节要点 / 关键概念 / 金句 / 行动建议
+- 可写入 YAML frontmatter（标题、来源、BV 号、作者、发布时间、时长、链接、模型等）
+- 文件名安全处理（非法字符替换、长度限制、防路径穿越），输出目录自动创建
+- 同名文件冲突策略：追加时间戳 / 覆盖 / 询问
+- “测试 API 连接”一键验证配置
+- 失败时给出明确错误（无字幕、需登录 Cookie、风控、接口异常等），不伪造内容
 
-## First time developing plugins?
+## 安装
 
-Quick starting guide for new plugin devs:
+### 开发/手动安装
 
-- Check if [someone already developed a plugin for what you want](https://obsidian.md/plugins)! There might be an existing plugin similar enough that you can partner up with.
-- Make a copy of this repo as a template with the "Use this template" button (login to GitHub if you don't see it).
-- Clone your repo to a local development folder. For convenience, you can place this folder in your `.obsidian/plugins/your-plugin-name` folder.
-- Install NodeJS, then run `npm i` in the command line under your repo folder.
-- Run `npm run dev` to compile your plugin from `src/main.ts` to `main.js`.
-- Make changes to `src/main.ts` (or create new `.ts` files). Those changes should be automatically compiled into `main.js`.
-- Reload Obsidian to load the new version of your plugin.
-- Enable plugin in settings window.
-- For updates to the Obsidian API run `npm update` in the command line under your repo folder.
+1. 构建产物：在本仓库执行 `npm install && npm run build`
+2. 将 `main.js`、`manifest.json`、`styles.css` 复制到你的 vault：
+   ```
+   <Vault>/.obsidian/plugins/bilibili-ai-summary/
+   ```
+3. 重启 Obsidian，在 **Settings → Community plugins** 中启用 **Bilibili AI Summary**
 
-## Releasing new releases
+## 配置
 
-- Update your `manifest.json` with your new version number, such as `1.0.1`, and the minimum Obsidian version required for your latest release.
-- Update your `versions.json` file with `"new-plugin-version": "minimum-obsidian-version"` so older versions of Obsidian can download an older version of your plugin that's compatible.
-- Create new GitHub release using your new version number as the "Tag version". Use the exact version number, don't include a prefix `v`. See here for an example: https://github.com/obsidianmd/obsidian-sample-plugin/releases
-- Upload the files `manifest.json`, `main.js`, `styles.css` as binary attachments. Note: The manifest.json file must be in two places, first the root path of your repository and also in the release.
-- Publish the release.
+插件设置页包含以下配置（保存在本地 `data.json`，已加入 `.gitignore`）：
 
-> You can simplify the version bump process by running `npm version patch`, `npm version minor` or `npm version major` after updating `minAppVersion` manually in `manifest.json`.
-> The command will bump version in `manifest.json` and `package.json`, and add the entry for the new version to `versions.json`
+| 配置项 | 默认值 | 说明 |
+|---|---|---|
+| API base URL | `https://api.openai.com/v1` | OpenAI 兼容接口地址 |
+| API 密钥 | 空 | UI 中掩码显示，仅存本地 |
+| 模型 | `gpt-4o-mini` | 需与服务商提供的模型 ID 一致 |
+| Temperature | `0.3` | 采样温度，0-2 |
+| Max tokens | `4096` | 单次回复最大 token 数，0 表示不限制 |
+| Timeout（秒） | `120` | 单次 AI 请求超时 |
+| 总结提示词模板 | 内置模板 | 支持 `{{title}}`、`{{author}}`、`{{language}}`、`{{subtitle}}` 占位符 |
+| 总结语言 | `中文` | 生成总结使用的语言 |
+| 字幕语言优先级 | `zh-CN, ai-zh, en` | 逗号分隔，按优先级匹配；留空使用第一条可用字幕 |
+| 输出目录 | `AI总结` | 相对 vault 根目录，自动创建；留空保存到根目录 |
+| 写入 frontmatter | 开启 | 笔记开头写入视频元数据 |
+| 自动保存 | 开启 | 总结完成后自动保存 |
+| 文件冲突策略 | 追加时间戳 | 覆盖 / 追加时间戳 / 询问 |
+| Bilibili cookie | 空 | 可选；用于获取 AI 字幕等登录态内容 |
 
-## Adding your plugin to the community plugin list
+隐私说明：
 
-- Check the [plugin guidelines](https://docs.obsidian.md/Plugins/Releasing/Plugin+guidelines).
-- Publish an initial version.
-- Make sure you have a `README.md` file in the root of your repo.
-- Make a pull request at https://github.com/obsidianmd/obsidian-releases to add your plugin.
+- **API 密钥与 Bilibili cookie 仅保存在你本地 vault 的 `data.json` 中**，不会输出到日志，也不会随仓库提交（`data.json` 已被 `.gitignore` 排除）。
+- 插件不收集任何遥测数据。
 
-## How to use
+## 使用方式
 
-- Clone this repo.
-- Make sure your NodeJS is at least v18 (`node --version`).
-- `npm i` to install dependencies.
-- `npm run dev` to start compilation in watch mode.
+1. 在插件设置中填入 API base URL、API 密钥、模型，可点击 **测试** 验证连通性
+2. 点击左侧 Ribbon 的 ✨ 图标，或执行命令 **打开 AI 总结页面**
+3. 粘贴 Bilibili 视频链接（如 `https://www.bilibili.com/video/BV1xx411c7mD?p=1`）、`b23.tv` 短链或纯 BV 号
+4. 点击 **开始总结**，页面会依次显示：解析输入 → 获取视频元数据 → 获取字幕 → 总结中（长字幕会显示分段进度）
+5. 完成后页面展示视频元数据与 Markdown 预览；开启自动保存时会直接写入 vault，否则点击 **保存到 vault**
+6. 保存成功后自动在新标签页打开生成的笔记
 
-## Manually installing the plugin
+### 生成的笔记结构
 
-- Copy over `main.js`, `styles.css`, `manifest.json` to your vault `VaultFolder/.obsidian/plugins/your-plugin-id/`.
+```markdown
+---
+title: "视频标题"
+source: "bilibili"
+bvid: "BV1xx411c7mD"
+author: "UP 主"
+publish_date: "2024-01-01"
+duration: "12:34"
+url: "https://www.bilibili.com/video/BV1xx411c7mD/"
+created: "2026-11-28 21:00:00"
+model: "gpt-4o-mini"
+ai_generated: true
+tags:
+  - "ai-summary"
+  - "bilibili"
+  - "视频笔记"
+---
 
-## Improve code quality with eslint
+# 视频标题
 
-- [ESLint](https://eslint.org/) is a tool that analyzes your code to quickly find problems. You can run ESLint against your plugin to find common bugs and ways to improve your code.
-- This project already has eslint preconfigured, you can invoke a check by running`npm run lint`
-- Together with a custom eslint [plugin](https://github.com/obsidianmd/eslint-plugin) for Obsidan specific code guidelines.
-- A GitHub action is preconfigured to automatically lint every commit on all branches.
+（AI 生成的正文：一句话摘要 / 核心观点 / 详细总结 / 章节要点 / 关键概念 / 金句/引用 / 行动建议）
 
-## Funding URL
+> 注意：（如字幕较长分段生成，会在此注明）
 
-You can include funding URLs where people who use your plugin can financially support it.
+## 标签
 
-The simple way is to set the `fundingUrl` field to your link in your `manifest.json` file:
-
-```json
-{
-	"fundingUrl": "https://buymeacoffee.com"
-}
+#ai-summary #bilibili #视频笔记
 ```
 
-If you have multiple URLs, you can also do:
+## 外部服务披露
 
-```json
-{
-	"fundingUrl": {
-		"Buy Me a Coffee": "https://buymeacoffee.com",
-		"GitHub Sponsor": "https://github.com/sponsors",
-		"Patreon": "https://www.patreon.com/"
-	}
-}
+使用本插件会向以下服务发起网络请求：
+
+1. **Bilibili 公开接口**（`api.bilibili.com`、`www.bilibili.com`）：获取视频元数据与字幕；如配置了 cookie，会随请求发送该 cookie 用于登录态
+2. **你配置的 AI API 服务商**：视频标题、作者与字幕文本会发送给该服务用于生成总结
+
+除上述之外，插件不会将任何数据发送到其他地方。
+
+## 已知限制
+
+- **字幕依赖**：总结完全基于视频字幕与元数据。视频没有 CC 字幕、AI 字幕需要登录态、或被风控时，会明确报错而不是生成低质量内容
+- **多 P 视频**：仅总结第一个分 P 的字幕
+- **接口风险**：Bilibili 无公开官方 API，接口随时可能变更或触发风控（-412/-352）；配置 cookie 可提高成功率
+- **时长限制**：超长视频字幕会被分段提炼后汇总，细节损失在所难免；字幕时间戳仅保留原始数据，不做章节对齐
+- **设置搜索**：设置页暂未适配 Obsidian 1.13 的声明式设置搜索 API（功能不受影响）
+- **移动端**：未使用 Node/Electron 专属 API，理论上可用，但尚未在 iOS/Android 上验证
+- 总结质量取决于模型与字幕质量，请自行核对关键信息
+
+## P1 计划（未实现）
+
+- 手动粘贴字幕/转写文本作为兜底
+- 任务取消
+- 最近总结历史
+- 流式输出预览
+- 多套 API Provider 配置
+
+## 开发
+
+```bash
+npm install        # 安装依赖
+npm run dev        # watch 模式开发
+npm run build      # TypeScript 检查 + esbuild 生产构建
+npm run lint       # ESLint（含 obsidianmd 规则）
 ```
 
-## API Documentation
+### 目录结构
 
-See https://docs.obsidian.md
+```
+src/
+  main.ts             # 插件入口：生命周期、视图注册、Ribbon、命令
+  types.ts            # 设置与数据类型、默认配置、默认提示词模板
+  settings.ts         # 设置页
+  views/SummaryView.ts  # “AI 总结”页面（输入/状态/元数据/预览/保存）
+  services/bilibili.ts  # BV 解析、元数据获取（接口 + 页面兜底）、字幕获取
+  services/llm.ts       # OpenAI 兼容调用、分段总结、错误映射
+  services/markdown.ts  # Markdown 组装、文件名安全、冲突策略、保存
+  ui/ConfirmModal.ts    # 文件冲突询问弹窗
+  utils/               # 文本、JSON 容错、网络超时工具
+```
+
+## 许可
+
+基于原 sample plugin 的许可（0-BSD），详见 [LICENSE](LICENSE)。

@@ -1,0 +1,126 @@
+/** 文件冲突策略：追加时间戳 / 覆盖 / 询问 */
+export type ConflictStrategy = 'timestamp' | 'overwrite' | 'ask';
+
+/** 默认提示词模板：占位符在运行时替换为实际内容 */
+export const DEFAULT_PROMPT_TEMPLATE = `你是一名专业的视频内容总结助手。请严格基于下方提供的视频元数据与字幕内容进行总结：
+- 不要编造字幕中不存在的信息；信息不足时，在对应部分标注"（字幕中未提及）"。
+- 保留字幕中出现的关键数据、名词和结论。
+- 使用 {{language}} 输出，遵循下方要求的 Markdown 结构。
+
+视频标题：{{title}}
+视频作者：{{author}}
+
+字幕内容：
+{{subtitle}}
+
+请按以下结构输出（只输出 Markdown 正文，不要输出任何额外解释或代码块包裹）：
+# {{title}}
+## 一句话摘要
+## 核心观点
+- 以要点列表呈现，每条一句话
+## 详细总结
+## 章节要点
+- 若字幕没有明确章节结构，可按内容逻辑分段，不要编造时间戳
+## 关键概念
+- 术语：解释
+## 金句/引用
+## 行动建议`;
+
+export interface AiSummarySettings {
+	/** OpenAI 兼容 API 地址，例如 https://api.openai.com/v1 */
+	apiBaseUrl: string;
+	apiKey: string;
+	model: string;
+	/** 0-2；<=0 时请求中省略该参数 */
+	temperature: number;
+	/** 单次回复最大 token 数；<=0 时请求中省略该参数 */
+	maxTokens: number;
+	/** 单次请求超时（秒） */
+	timeoutSeconds: number;
+	/** 总结提示词模板，支持占位符 {{title}} {{author}} {{language}} {{subtitle}} */
+	promptTemplate: string;
+	/** 输出目录，相对于 Vault 根目录，为空表示根目录 */
+	outputDir: string;
+	/** 总结输出语言，例如“中文” */
+	summaryLanguage: string;
+	/** 字幕语言优先级，逗号分隔，例如 “zh-CN, ai-zh, en” */
+	subtitleLangPrefs: string;
+	/** 是否写入 YAML frontmatter */
+	writeFrontmatter: boolean;
+	/** 同名文件冲突策略 */
+	conflictStrategy: ConflictStrategy;
+	/** 总结完成后自动保存到 Vault */
+	autoSave: boolean;
+	/** 可选 Bilibili Cookie（用于获取 AI 字幕等登录态内容），仅存本地 */
+	bilibiliCookie: string;
+}
+
+export const VIEW_TYPE_AI_SUMMARY = 'ai-summary-view';
+
+/** 总结任务的阶段，用于页面状态展示 */
+export type SummaryStage =
+	| 'idle'
+	| 'parse'
+	| 'metadata'
+	| 'subtitle'
+	| 'summarize'
+	| 'save'
+	| 'success'
+	| 'error';
+
+/** Bilibili 视频元数据 */
+export interface VideoMeta {
+	bvid: string;
+	title: string;
+	author: string;
+	/** 发布时间，Unix 秒 */
+	publishDate: number;
+	/** 视频时长（秒） */
+	duration: number;
+	desc: string;
+	cover: string;
+	url: string;
+}
+
+/** 一条字幕轨道 */
+export interface SubtitleTrack {
+	lan: string;
+	lanDoc: string;
+	url: string;
+	isAi: boolean;
+}
+
+/** 拼接后的字幕文本及来源信息 */
+export interface SubtitleResult {
+	/** 形如 “[mm:ss] 内容” 的纯文本，按时间排序 */
+	text: string;
+	trackLan: string;
+	trackDoc: string;
+	lineCount: number;
+}
+
+export interface SummaryResult {
+	meta: VideoMeta;
+	subtitle: SubtitleResult;
+	/** 最终 Markdown 正文（不含 frontmatter） */
+	summary: string;
+	/** 生成方式说明，例如“字幕较长，已分段总结后汇总” */
+	notes: string[];
+}
+
+export const DEFAULT_SETTINGS: AiSummarySettings = {
+	apiBaseUrl: 'https://api.openai.com/v1',
+	apiKey: '',
+	model: 'gpt-4o-mini',
+	temperature: 0.3,
+	maxTokens: 4096,
+	timeoutSeconds: 120,
+	promptTemplate: DEFAULT_PROMPT_TEMPLATE,
+	outputDir: 'AI总结',
+	summaryLanguage: '中文',
+	subtitleLangPrefs: 'zh-CN, ai-zh, en',
+	writeFrontmatter: true,
+	conflictStrategy: 'timestamp',
+	autoSave: true,
+	bilibiliCookie: '',
+};

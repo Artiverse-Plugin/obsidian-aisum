@@ -1,8 +1,136 @@
-/*
+/* AI 总结视图样式 */
 
-This CSS file will be included with your plugin, and
-available in the app when your plugin is enabled.
+.aisum-hint {
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+	margin-bottom: 12px;
+}
 
-If your plugin does not need CSS, delete this file.
+.aisum-input-row {
+	display: flex;
+	margin-bottom: 10px;
+}
 
-*/
+.aisum-input {
+	flex: 1;
+	width: 100%;
+}
+
+.aisum-button-row {
+	display: flex;
+	gap: 8px;
+	margin-bottom: 12px;
+}
+
+.aisum-status {
+	background: var(--background-secondary);
+	border-radius: 6px;
+	font-size: var(--font-ui-small);
+	margin-bottom: 10px;
+	padding: 6px 10px;
+	word-break: break-all;
+}
+
+.aisum-status-idle {
+	color: var(--text-muted);
+}
+
+.aisum-status-parse,
+.aisum-status-metadata,
+.aisum-status-subtitle,
+.aisum-status-summarize,
+.aisum-status-save {
+	color: var(--text-accent);
+}
+
+.aisum-status-success {
+	color: var(--text-success);
+}
+
+.aisum-status-error {
+	color: var(--text-error);
+}
+
+.aisum-error {
+	background: var(--background-modifier-error);
+	border-radius: 6px;
+	color: var(--text-error);
+	margin-bottom: 12px;
+	padding: 8px 12px;
+	white-space: pre-wrap;
+	word-break: break-all;
+}
+
+.aisum-meta {
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 8px;
+	margin-bottom: 12px;
+	padding: 10px 12px;
+}
+
+.aisum-meta h3 {
+	margin: 0 0 8px;
+	word-break: break-all;
+}
+
+.aisum-meta-grid {
+	display: grid;
+	grid-template-columns: 1fr;
+	gap: 4px;
+}
+
+.aisum-meta-row {
+	display: flex;
+	font-size: var(--font-ui-small);
+	line-height: 1.6;
+}
+
+.aisum-meta-label {
+	color: var(--text-muted);
+	flex: 0 0 52px;
+}
+
+.aisum-meta-value {
+	color: var(--text-normal);
+	word-break: break-all;
+}
+
+.aisum-preview-label {
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+	margin-bottom: 6px;
+}
+
+.aisum-preview {
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 8px;
+	max-height: 480px;
+	overflow-y: auto;
+	padding: 4px 16px;
+}
+
+/* 设置页提示词模板输入框 */
+
+.aisum-setting-textarea {
+	min-height: 220px;
+	width: 100%;
+}
+
+/* 文件冲突询问弹窗 */
+
+.aisum-conflict-path {
+	background: var(--background-secondary);
+	border-radius: 6px;
+	font-family: var(--font-monospace);
+	font-size: var(--font-ui-small);
+	margin: 8px 0;
+	padding: 6px 10px;
+	word-break: break-all;
+}
+
+.aisum-conflict-buttons {
+	display: flex;
+	gap: 8px;
+	justify-content: flex-end;
+	margin-top: 12px;
+}
