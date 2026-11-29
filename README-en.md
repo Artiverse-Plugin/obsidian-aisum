@@ -10,23 +10,24 @@ Paste a Bilibili video link or BV id and the plugin automatically fetches video 
 
 - Ribbon icon and "Open AI summary view" command; dedicated `ItemView` page (view type: `ai-summary-view`)
 - Input support: full video URLs (with query params), `b23.tv` short links, plain BV ids
-- Batch summarization: paste multiple links at once; they are processed sequentially, single failures don't stop the queue, and you can cancel anytime
+- Batch summarization: paste multiple links at once; they are processed sequentially, a queue panel shows per-item status, failed items retry with one click, and you can cancel anytime
 - Automatic video metadata: title, author, publish date, duration, cover, etc.
 - Multi-part (multi-P) videos: when multiple parts are detected, switch parts in-page and re-summarize with one click
 - Automatic subtitles (CC / AI subtitles) joined in chronological order as `[mm:ss] content` plain text; switch tracks in-page when multiple tracks exist
 - Long-subtitle chunking: key points distilled concurrently (3-way), then merged into the final summary to stay within model context
-- Streaming output: watch the summary as it is generated (falls back to a single response automatically if the provider doesn't support streaming)
+- Streaming output: watch the summary as it is generated (falls back to a single response automatically if the provider doesn't support streaming; the connection is closed on streaming idle timeout)
 - Danmaku-assisted summary (experimental, off by default): danmaku sampled evenly over time as supplementary viewer-reaction context
 - Session history: review summaries from the current session in-page; open saved notes or re-summarize with one click
 - Structured Markdown output: one-line summary / key points / detailed summary / chapter notes / key concepts / quotes / action items
 - Timestamps in chapter notes are automatically converted into clickable video jump links (`?t=seconds`)
 - Optional YAML frontmatter (title, source, BV id, author, publish date, duration, link, model, etc.) plus `pubdate` / `duration_seconds` numeric fields for Dataview sorting and aggregation
 - Optional cover image embedded under the note title
-- Existing-summary detection: when re-summarizing the same video, update the latest note instead of piling up duplicates
+- Custom note tags (empty = defaults based on the interface language); an English default prompt template is used when the interface language is English
+- Existing-summary detection: finds previous summaries for the same video vault-wide by BV id (not limited to the output folder); update the latest note, with "apply to all" during batch runs
 - Safe file names (illegal character replacement, length limits, path-traversal protection); output folders created automatically
 - File conflict strategy: append timestamp / overwrite / ask
 - "Test API connection" one-click configuration check
-- Interface language switchable (中文 / English)
+- Interface language switchable (中文 / English); external settings changes (e.g. Obsidian Sync) are re-read automatically
 - Quick entries: "Summarize Bilibili link from clipboard" command, and the `obsidian://bilibili-aisum?input=<link or BV id>` protocol URL (works with browser bookmarklets)
 - Clear errors on failure (no subtitles, login-required cookie, risk control, API changes, etc.) — it never fabricates content; transient network errors / rate limits / server faults are retried automatically
 
@@ -60,6 +61,7 @@ The settings tab contains the following options (stored in local `data.json`, wh
 | Output folder | `AI总结` | Relative to the vault root, created automatically; empty = vault root |
 | Write frontmatter | on | Write video metadata at the top of the note |
 | Embed cover image | off | Embed the remote cover under the note title (loads online in reading view) |
+| Note tags | empty | Comma-separated custom tags; empty = defaults based on the interface language (`ai-summary, bilibili, 视频笔记`) |
 | Auto save | on | Save to the vault automatically when the summary is ready |
 | File conflict strategy | append timestamp | Overwrite / append timestamp / ask |
 | Bilibili cookie | empty | Optional; for login-only content such as AI subtitles, with a one-click validity test |

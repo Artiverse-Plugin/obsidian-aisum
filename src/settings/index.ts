@@ -2,6 +2,7 @@ import { App, Notice, PluginSettingTab, Setting } from 'obsidian';
 import { setLocale, t } from '../i18n';
 import type AiSummaryPlugin from '../main';
 import { checkCookieLogin } from '../services/bilibili';
+import { resolvePromptTemplate } from '../services/llm';
 import { testConnection, toChatParams } from '../services/openai-client';
 import { DEFAULT_SETTINGS } from '../types';
 import type { ConflictStrategy } from '../types';
@@ -185,7 +186,7 @@ export class AiSummarySettingTab extends PluginSettingTab {
 				textarea.inputEl.setAttr('rows', 12);
 				textarea.inputEl.addClass('aisum-setting-textarea');
 				textarea
-					.setPlaceholder(DEFAULT_SETTINGS.promptTemplate)
+					.setPlaceholder(resolvePromptTemplate(this.plugin.settings))
 					.setValue(settings.promptTemplate)
 					.onChange(async (value) => {
 						this.plugin.settings.promptTemplate = value;
@@ -260,6 +261,17 @@ export class AiSummarySettingTab extends PluginSettingTab {
 					await this.plugin.saveSettings();
 				}),
 			);
+
+		addValidatedSetting(containerEl, {
+			name: t('settingsNoteTags'),
+			desc: t('settingsNoteTagsDesc'),
+			placeholder: `ai-summary, bilibili, ${t('defaultVideoTag')}`,
+			value: settings.noteTags,
+			onValid: async (value) => {
+				this.plugin.settings.noteTags = value;
+				await this.plugin.saveSettings();
+			},
+		});
 
 		new Setting(containerEl)
 			.setName(t('settingsAutoSave'))

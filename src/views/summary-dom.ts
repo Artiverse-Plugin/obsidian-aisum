@@ -23,6 +23,7 @@ export class SummaryDom {
 	readonly errorEl: HTMLElement;
 	readonly metaEl: HTMLElement;
 	readonly previewEl: HTMLElement;
+	readonly queueEl: HTMLElement;
 	readonly historyEl: HTMLElement;
 
 	constructor(container: HTMLElement, handlers: SummaryDomHandlers) {
@@ -74,6 +75,8 @@ export class SummaryDom {
 		wrap.createDiv({ cls: 'aisum-preview-label', text: t('previewLabel') });
 		this.previewEl = wrap.createDiv({ cls: 'aisum-card aisum-preview' });
 		this.previewEl.hide();
+		this.queueEl = wrap.createDiv({ cls: 'aisum-card aisum-queue' });
+		this.queueEl.hide();
 		this.historyEl = wrap.createDiv({ cls: 'aisum-card aisum-history' });
 		this.historyEl.hide();
 	}

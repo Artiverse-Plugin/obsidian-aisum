@@ -82,6 +82,23 @@ export const zh = {
 	historyTitle: '本次会话历史',
 	historyRerun: '未保存（点击重新总结）',
 
+	// 批量队列面板
+	queueTitle: '批量队列',
+	queuePending: '待处理',
+	queueRunning: '进行中',
+	queueRetryHint: '点击重试',
+
+	// 更新弹窗（批量）
+	existingApplyAll: '本批次内不再询问',
+
+	// 流式
+	errStreamIdleTimeout: '流式响应超过 {{seconds}} 秒无数据，连接已中断。可稍后重试或在设置中调大 Timeout',
+
+	// 笔记标签
+	settingsNoteTags: '笔记标签',
+	settingsNoteTagsDesc: '逗号分隔；留空时按界面语言使用默认标签',
+	defaultVideoTag: '视频笔记',
+
 	// 弹窗
 	conflictTitle: '文件已存在',
 	conflictPrompt: '目标文件已存在，选择保存方式：',

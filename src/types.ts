@@ -28,6 +28,31 @@ export const DEFAULT_PROMPT_TEMPLATE = `你是一名专业的视频内容总结�
 ## 金句/引用
 ## 行动建议`;
 
+/** English default prompt template: used when the interface language is English and the user has not customized the template */
+export const DEFAULT_PROMPT_TEMPLATE_EN = `You are a professional video content summarizer. Summarize strictly based on the video metadata and subtitle content provided below:
+- Do not invent information that is absent from the subtitles; when information is insufficient, mark it "(not mentioned in the subtitles)".
+- Keep the key figures, terms and conclusions that appear in the subtitles.
+- Write in {{language}}, following the Markdown structure below.
+
+Video title: {{title}}
+Video author: {{author}}
+
+Subtitle content:
+{{subtitle}}
+
+Follow this structure for the output (Markdown body only, no extra explanations or code fences):
+# {{title}}
+## One-line summary
+## Key points
+- bullet list, one point per line
+## Detailed summary
+## Chapter notes
+- If the subtitles have no explicit chapter structure, segment by content logic; do not invent timestamps
+## Key concepts
+- Term: explanation
+## Quotes
+## Action items`;
+
 export interface AiSummarySettings {
 	/** OpenAI 兼容 API 地址，例如 https://api.openai.com/v1 */
 	apiBaseUrl: string;
@@ -63,6 +88,8 @@ export interface AiSummarySettings {
 	streamOutput: boolean;
 	/** 是否拉取弹幕采样作为辅助材料（实验性） */
 	includeDanmaku: boolean;
+	/** 笔记标签（逗号分隔）；留空时按界面语言使用默认标签 */
+	noteTags: string;
 }
 
 export const VIEW_TYPE_AI_SUMMARY = 'ai-summary-view';
@@ -148,4 +175,5 @@ export const DEFAULT_SETTINGS: AiSummarySettings = {
 	embedCover: false,
 	streamOutput: true,
 	includeDanmaku: false,
+	noteTags: '',
 };

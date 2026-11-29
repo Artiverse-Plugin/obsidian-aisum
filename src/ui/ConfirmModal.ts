@@ -1,24 +1,34 @@
-import { Modal, type App } from 'obsidian';
+import { Modal, Setting, type App } from 'obsidian';
 import { t } from '../i18n';
 import type { ExistingSummaryChoice } from '../services/markdown';
 
-/** 已有总结询问弹窗：更新最新一份 / 另存为新文件 / 取消 */
+/** 已有总结询问结果；applyAll 仅在批量场景可勾选（取消不参与应用全部） */
+export interface ExistingSummaryAnswer {
+	choice: ExistingSummaryChoice;
+	applyAll: boolean;
+}
+
+/** 已有总结询问弹窗：更新最新一份 / 另存为新文件 / 取消；批量场景提供「本批次内不再询问」 */
 export class ExistingSummaryModal extends Modal {
 	private readonly latestPath: string;
 	private readonly count: number;
-	private readonly onChoice: (choice: ExistingSummaryChoice) => void;
+	private readonly allowApplyAll: boolean;
+	private readonly onAnswer: (answer: ExistingSummaryAnswer) => void;
+	private applyAll = false;
 	private settled = false;
 
 	constructor(
 		app: App,
 		latestPath: string,
 		count: number,
-		onChoice: (choice: ExistingSummaryChoice) => void,
+		allowApplyAll: boolean,
+		onAnswer: (answer: ExistingSummaryAnswer) => void,
 	) {
 		super(app);
 		this.latestPath = latestPath;
 		this.count = count;
-		this.onChoice = onChoice;
+		this.allowApplyAll = allowApplyAll;
+		this.onAnswer = onAnswer;
 	}
 
 	onOpen(): void {
@@ -30,6 +40,15 @@ export class ExistingSummaryModal extends Modal {
 			cls: 'aisum-conflict-path',
 			text: this.latestPath,
 		});
+		if (this.allowApplyAll) {
+			new Setting(this.contentEl)
+				.setName(t('existingApplyAll'))
+				.addToggle((toggle) =>
+					toggle.setValue(this.applyAll).onChange((value) => {
+						this.applyAll = value;
+					}),
+				);
+		}
 		const buttons = this.contentEl.createDiv({ cls: 'aisum-conflict-buttons' });
 		const add = (text: string, cls: string, choice: ExistingSummaryChoice, isCta = false): void => {
 			const button = buttons.createEl('button', { text, cls });
@@ -37,7 +56,8 @@ export class ExistingSummaryModal extends Modal {
 			button.addEventListener('click', () => {
 				this.settled = true;
 				this.close();
-				this.onChoice(choice);
+				// 取消不参与「应用到全部」
+				this.onAnswer({ choice, applyAll: choice === 'cancel' ? false : this.applyAll });
 			});
 		};
 		add(t('btnUpdateLatest'), 'aisum-existing-update', 'update', true);
@@ -50,7 +70,7 @@ export class ExistingSummaryModal extends Modal {
 		// 通过 Esc 等方式关闭时视为取消，保证等待中的保存流程能正常结束
 		if (!this.settled) {
 			this.settled = true;
-			this.onChoice('cancel');
+			this.onAnswer({ choice: 'cancel', applyAll: false });
 		}
 	}
 }
@@ -60,8 +80,9 @@ export function askExistingSummary(
 	app: App,
 	latestPath: string,
 	count: number,
-): Promise<ExistingSummaryChoice> {
+	options?: { allowApplyAll?: boolean },
+): Promise<ExistingSummaryAnswer> {
 	return new Promise((resolve) => {
-		new ExistingSummaryModal(app, latestPath, count, resolve).open();
+		new ExistingSummaryModal(app, latestPath, count, options?.allowApplyAll ?? false, resolve).open();
 	});
 }

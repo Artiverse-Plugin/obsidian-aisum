@@ -302,10 +302,26 @@ export async function streamChatCompletion(
 				}
 			};
 			const eventPattern = /\r?\n\r?\n/g;
-			try {
+
+			// 流式空闲超时：超过 timeoutSeconds 无新数据视为连接停滞（同一设置项约束建连与空闲两个阶段）
+			const idleMs = Math.max(1, params.timeoutSeconds) * 1000;
+			let idleTimer: number | undefined;
+			let idleReject: ((error: LlmError) => void) | undefined;
+			const idlePromise = new Promise<never>((_, reject) => {
+				idleReject = reject;
+			});
+			const resetIdle = (): void => {
+				if (idleTimer !== undefined) window.clearTimeout(idleTimer);
+				idleTimer = window.setTimeout(() => {
+					idleTimer = undefined;
+					idleReject?.(new LlmError(t('errStreamIdleTimeout', { seconds: params.timeoutSeconds }), true));
+				}, idleMs);
+			};
+			const readLoop = async (): Promise<void> => {
 				for (;;) {
 					throwIfCancelled(signal);
 					const { done, value } = await reader.read();
+					resetIdle();
 					if (done) break;
 					buffer += decoder.decode(value, { stream: true });
 					let match = eventPattern.exec(buffer);
@@ -317,11 +333,20 @@ export async function streamChatCompletion(
 					}
 				}
 				if (buffer.trim()) handleEvent(buffer);
+			};
+
+			try {
+				resetIdle();
+				await Promise.race([readLoop(), idlePromise]);
 			} catch (error) {
+				if (idleTimer !== undefined) window.clearTimeout(idleTimer);
+				void reader.cancel().catch(() => undefined);
 				if (signal?.aborted) throw new CancelledError();
 				if (error instanceof CancelledError) throw error;
+				if (error instanceof LlmError) throw error;
 				throw new LlmError(`${t('errLlmNetwork')}${t('errBiliMessageSuffix')}${describeError(error)}`, !received);
 			}
+			if (idleTimer !== undefined) window.clearTimeout(idleTimer);
 
 			if (!full.trim()) {
 				throw new LlmError(t('errEmptyContent'));

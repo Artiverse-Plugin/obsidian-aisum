@@ -26,7 +26,15 @@ export interface SaveOutcome {
 	action: 'created' | 'overwritten';
 }
 
-export const SUMMARY_TAGS = ['ai-summary', 'bilibili', '视频笔记'];
+/** 解析笔记标签：设置中的自定义标签优先；留空按界面语言使用默认标签 */
+export function resolveSummaryTags(settings: AiSummarySettings): string[] {
+	const custom = settings.noteTags
+		.split(',')
+		.map((tag) => tag.trim())
+		.filter((tag) => tag.length > 0);
+	if (custom.length > 0) return custom;
+	return ['ai-summary', 'bilibili', t('defaultVideoTag')];
+}
 
 /** 生成安全的文件名主体：{bvid}-{sanitized_title} */
 function buildBaseName(meta: VideoMeta): string {
@@ -87,7 +95,7 @@ function buildFrontmatter(meta: VideoMeta, settings: AiSummarySettings): string 
 		'ai_generated: true',
 		'tags:',
 	];
-	for (const tag of SUMMARY_TAGS) {
+	for (const tag of resolveSummaryTags(settings)) {
 		lines.push(`  - "${escapeYaml(tag)}"`);
 	}
 	lines.push('---');
@@ -115,7 +123,7 @@ export function buildMarkdown(
 		parts.push(`> ${t('notePrefix')}${note}`);
 	}
 	parts.push(`## ${t('tagsHeading')}`);
-	parts.push(SUMMARY_TAGS.map((tag) => `#${tag}`).join(' '));
+	parts.push(resolveSummaryTags(settings).map((tag) => `#${tag}`).join(' '));
 	return `${parts.join('\n\n')}\n`;
 }
 

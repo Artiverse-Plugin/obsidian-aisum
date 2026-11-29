@@ -9,7 +9,7 @@ import type { AiSummarySettings } from './types';
 const SETTINGS_SAVE_DEBOUNCE_MS = 500;
 
 /** 当前设置数据版本；数据结构不兼容变更时递增并在 migrateSettings 中补充迁移逻辑 */
-const SETTINGS_DATA_VERSION = 2;
+const SETTINGS_DATA_VERSION = 3;
 
 /**
  * 迁移旧版本设置数据到当前结构。
@@ -109,6 +109,12 @@ export default class AiSummaryPlugin extends Plugin {
 		await this.activateSummaryView();
 		const view = this.app.workspace.getLeavesOfType(VIEW_TYPE_AI_SUMMARY)[0]?.view;
 		if (view instanceof SummaryView) view.runWithInput(input);
+	}
+
+	/** Obsidian Sync 等外部修改 data.json 时重读设置，避免内存态覆盖外部变更 */
+	async onExternalSettingsChange(): Promise<void> {
+		await this.loadSettings();
+		setLocale(this.settings.uiLanguage);
 	}
 
 	async loadSettings() {

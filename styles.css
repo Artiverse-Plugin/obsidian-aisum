@@ -583,6 +583,68 @@ body.theme-dark .aisum-conflict-buttons {
 	}
 }
 
+/* ---------- 批量队列面板 ---------- */
+
+.aisum-queue {
+	padding: 14px 16px 6px;
+}
+
+.aisum-queue h3 {
+	border-bottom: 1px solid var(--background-modifier-border);
+	font-size: 13px;
+	font-weight: 600;
+	margin: 0 0 4px;
+	padding-bottom: 10px;
+}
+
+.aisum-queue-list {
+	display: flex;
+	flex-direction: column;
+}
+
+.aisum-queue-item {
+	align-items: center;
+	border-bottom: 1px solid var(--background-modifier-border);
+	display: flex;
+	gap: 12px;
+	justify-content: space-between;
+	padding: 7px 0;
+}
+
+.aisum-queue-item:last-child {
+	border-bottom: none;
+}
+
+.aisum-queue-item-title {
+	color: var(--text-normal);
+	flex: 1;
+	min-width: 0;
+	word-break: break-all;
+}
+
+.aisum-queue-item-status {
+	color: var(--text-faint);
+	flex: 0 0 auto;
+	font-size: 12px;
+}
+
+.aisum-queue-item-running {
+	color: var(--aisum-orange);
+}
+
+.aisum-queue-item-done {
+	color: var(--aisum-green);
+}
+
+.aisum-queue-item-failed {
+	color: var(--aisum-red);
+}
+
+.aisum-queue-item-retry {
+	cursor: pointer;
+	text-decoration: underline;
+}
+
 /* ---------- 动效 ---------- */
 
 @keyframes aisum-rise {

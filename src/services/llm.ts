@@ -1,8 +1,18 @@
-import { t } from '../i18n';
+import { getLocale, t } from '../i18n';
 import type { AiSummarySettings, VideoMeta } from '../types';
+import { DEFAULT_SETTINGS, DEFAULT_PROMPT_TEMPLATE_EN } from '../types';
 import { throwIfCancelled } from '../utils/net';
 import { formatDuration, formatUnixDate, renderTemplate } from '../utils/text';
 import { ChatParams, chatCompletion, completeOrStream, LlmError, toChatParams } from './openai-client';
+
+/**
+ * 解析生效的提示词模板：用户自定义优先；
+ * 未自定义（仍等于中文内置默认）时按界面语言选择对应默认模板。
+ */
+export function resolvePromptTemplate(settings: AiSummarySettings): string {
+	if (settings.promptTemplate !== DEFAULT_SETTINGS.promptTemplate) return settings.promptTemplate;
+	return getLocale() === 'en' ? DEFAULT_PROMPT_TEMPLATE_EN : DEFAULT_SETTINGS.promptTemplate;
+}
 
 /** 长字幕分段的单块字符上限（中文约对应数千 token，适配常见 32k 上下文模型） */
 const CHUNK_CHAR_LIMIT = 6000;
@@ -132,7 +142,7 @@ export async function summarizeVideo(
 	const chunks = splitTranscript(trimmed);
 	if (chunks.length <= 1) {
 		onProgress?.({ current: 1, total: 1 });
-		const user = renderTemplate(settings.promptTemplate, {
+		const user = renderTemplate(resolvePromptTemplate(settings), {
 			...baseVars,
 			subtitle: `${trimmed}${danmakuBlock}`,
 		});
@@ -152,7 +162,7 @@ export async function summarizeVideo(
 	throwIfCancelled(signal);
 	onProgress?.({ current: chunks.length + 1, total: chunks.length + 1 });
 	const finalSubtitle = `${t('llmChunkedPrefix')}\n\n${merged}${danmakuBlock}`;
-	const user = renderTemplate(settings.promptTemplate, { ...baseVars, subtitle: finalSubtitle });
+	const user = renderTemplate(resolvePromptTemplate(settings), { ...baseVars, subtitle: finalSubtitle });
 	const summary = await completeOrStream(
 		params,
 		[{ role: 'system', content: system }, { role: 'user', content: user }],

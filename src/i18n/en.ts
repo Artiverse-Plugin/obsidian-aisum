@@ -87,6 +87,24 @@ export const en: Messages = {
 	historyTitle: 'Session history',
 	historyRerun: 'Not saved (click to summarize again)',
 
+	// Batch queue panel
+	queueTitle: 'Batch queue',
+	queuePending: 'Pending',
+	queueRunning: 'Running',
+	queueRetryHint: 'Click to retry',
+
+	// Existing-summary modal (batch)
+	existingApplyAll: "Don't ask again for the rest of this batch",
+
+	// Streaming
+	errStreamIdleTimeout:
+		'No data from the streaming response for {{seconds}} s; the connection was closed. Retry later or raise the Timeout in the settings',
+
+	// Note tags
+	settingsNoteTags: 'Note tags',
+	settingsNoteTagsDesc: 'Comma-separated; empty = defaults based on the interface language',
+	defaultVideoTag: 'video-note',
+
 	// Modals
 	conflictTitle: 'File already exists',
 	conflictPrompt: 'The target file exists. Choose how to save:',

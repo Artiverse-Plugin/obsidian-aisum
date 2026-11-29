@@ -12,7 +12,7 @@ import { fetchDanmaku } from '../services/danmaku';
 import { summarizeVideo } from '../services/llm';
 import { getConfigError, toChatParams } from '../services/openai-client';
 import { saveSummaryToFile } from '../services/markdown';
-import type { SaveOutcome } from '../services/markdown';
+import type { ExistingSummaryChoice, SaveOutcome } from '../services/markdown';
 import { resolveBatchBvids, runBatchQueue } from '../services/queue';
 import { askExistingSummary } from '../ui/ConfirmModal';
 import { VIEW_TYPE_AI_SUMMARY } from '../types';
@@ -29,6 +29,8 @@ import { describeError, linkifyTimestamps } from '../utils/text';
 import { HistoryPanelView } from './history-panel';
 import type { HistoryEntry } from './history-panel';
 import { MetaCardView } from './meta-card';
+import { QueuePanelView } from './queue-panel';
+import type { QueueItem } from './queue-panel';
 import { SummaryDom } from './summary-dom';
 
 /** 各阶段状态文案（每次调用读取，保证语言切换后生效） */
@@ -75,6 +77,12 @@ export class SummaryView extends ItemView {
 	private danmakuText: string | null = null;
 	/** 本次会话的总结历史（最新在末尾） */
 	private history: HistoryEntry[] = [];
+	/** 当前批量的队列状态（批量进行与结束后展示，可重试失败项） */
+	private queueItems: QueueItem[] = [];
+	/** 「应用到全部」策略：批量中首次选择后不再询问；新任务开始时重置 */
+	private existingSummaryPolicy: ExistingSummaryChoice | null = null;
+	/** 当前是否处于批量任务（决定更新弹窗是否提供「应用到全部」） */
+	private isBatchRun = false;
 	/** 流式预览缓冲 */
 	private streamBuffer = '';
 	private lastStreamRenderAt = 0;
@@ -82,6 +90,7 @@ export class SummaryView extends ItemView {
 	private dom!: SummaryDom;
 	private metaCard!: MetaCardView;
 	private historyPanel!: HistoryPanelView;
+	private queuePanel!: QueuePanelView;
 
 	constructor(leaf: WorkspaceLeaf, plugin: AiSummaryPlugin) {
 		super(leaf);
@@ -130,6 +139,7 @@ export class SummaryView extends ItemView {
 			onTrackSelect: (track) => void this.switchTrack(track),
 		});
 		this.historyPanel = new HistoryPanelView(this.dom.historyEl, (entry) => void this.openHistoryEntry(entry));
+		this.queuePanel = new QueuePanelView(this.dom.queueEl, (bvid) => void this.retryQueueItem(bvid));
 		this.setStatus('idle');
 	}
 
@@ -205,6 +215,10 @@ export class SummaryView extends ItemView {
 		this.setBusy(true);
 		this.lastResult = null;
 		this.danmakuText = null;
+		this.existingSummaryPolicy = null;
+		this.isBatchRun = false;
+		this.queueItems = [];
+		this.queuePanel.render(this.queueItems);
 		this.clearError();
 		this.dom.metaEl.hide();
 		this.dom.metaEl.empty();
@@ -218,6 +232,9 @@ export class SummaryView extends ItemView {
 			// 提取全部候选（BV 号 / 短链）并展开去重；多于一个时进入批量模式
 			const bvids = await resolveBatchBvids(input, controller.signal);
 			if (bvids.length > 1) {
+				this.isBatchRun = true;
+				this.queueItems = bvids.map((bvid) => ({ bvid, status: 'pending' as const }));
+				this.queuePanel.render(this.queueItems);
 				await this.runBatch(bvids, controller.signal);
 			} else {
 				const bvid = bvids[0] ?? input;
@@ -251,24 +268,25 @@ export class SummaryView extends ItemView {
 
 	/** 批量模式：顺序处理多个视频，单条失败不中断队列 */
 	private async runBatch(bvids: string[], signal: AbortSignal): Promise<void> {
-		const settings = this.plugin.settings;
-		const result = await runBatchQueue(bvids, async (bvid, index) => {
-			const progress = t('batchProgressTemplate', { current: index, total: bvids.length });
-			const notes: string[] = [];
-			const { resource, subtitle, tracks } = await fetchResourceByBvid(
-				bvid,
-				settings.bilibiliCookie,
-				settings.subtitleLangPrefs,
-				(stage) => this.setStatus(stage, progress),
-				signal,
-			);
-			this.tracks = tracks;
-			this.pages = resource.pages;
-			this.activePageCid = resource.cid;
-			this.renderMeta(resource.meta, subtitle, tracks, resource.pages, resource.cid);
-			await this.fetchDanmakuFor(resource.cid, notes, signal);
-			await this.summarizeAndFinish(resource.meta, subtitle, notes, signal);
-		}, signal);
+		const result = await runBatchQueue(
+			bvids,
+			async (bvid, index) => {
+				try {
+					this.setQueueItem(bvid, { status: 'running' });
+					await this.runBatchItem(
+						bvid,
+						t('batchProgressTemplate', { current: index, total: bvids.length }),
+						signal,
+					);
+					this.setQueueItem(bvid, { status: 'done' });
+				} catch (error) {
+					if (error instanceof CancelledError) throw error;
+					this.setQueueItem(bvid, { status: 'failed', message: describeError(error) });
+					throw error;
+				}
+			},
+			signal,
+		);
 
 		if (result.ok === 0) {
 			this.setStatus('error', t('batchDone', { ok: result.ok, total: result.total }));
@@ -278,9 +296,62 @@ export class SummaryView extends ItemView {
 		if (result.failures.length > 0) {
 			this.showError(
 				t('batchFailuresTemplate', {
-					list: result.failures.map((failure) => `${failure.bvid}${t('errBiliMessageSuffix')}${failure.message}`).join('\n'),
+					list: result.failures
+						.map((failure) => `${failure.bvid}${t('errBiliMessageSuffix')}${failure.message}`)
+						.join('\n'),
 				}),
 			);
+		}
+	}
+
+	/** 批量单条任务：获取资源 → 弹幕 → 总结（自动保存） */
+	private async runBatchItem(bvid: string, progress: string | undefined, signal?: AbortSignal): Promise<void> {
+		const settings = this.plugin.settings;
+		const notes: string[] = [];
+		const { resource, subtitle, tracks } = await fetchResourceByBvid(
+			bvid,
+			settings.bilibiliCookie,
+			settings.subtitleLangPrefs,
+			(stage) => this.setStatus(stage, progress),
+			signal,
+		);
+		this.tracks = tracks;
+		this.pages = resource.pages;
+		this.activePageCid = resource.cid;
+		this.setQueueItem(bvid, { title: resource.meta.title });
+		this.renderMeta(resource.meta, subtitle, tracks, resource.pages, resource.cid);
+		await this.fetchDanmakuFor(resource.cid, notes, signal);
+		await this.summarizeAndFinish(resource.meta, subtitle, notes, signal);
+	}
+
+	/** 更新批量队列单项状态并刷新面板 */
+	private setQueueItem(bvid: string, patch: Partial<QueueItem>): void {
+		const item = this.queueItems.find((candidate) => candidate.bvid === bvid);
+		if (!item) return;
+		Object.assign(item, patch);
+		this.queuePanel.render(this.queueItems);
+	}
+
+	/** 重试批量中失败的一项（「应用到全部」策略同样生效） */
+	private async retryQueueItem(bvid: string): Promise<void> {
+		if (this.running) return;
+		const controller = new AbortController();
+		this.abortController = controller;
+		this.setBusy(true);
+		this.clearError();
+		this.dom.saveButtonEl.disabled = true;
+		try {
+			this.setQueueItem(bvid, { status: 'running' });
+			await this.runBatchItem(bvid, undefined, controller.signal);
+			this.setQueueItem(bvid, { status: 'done' });
+			this.setStatus('success', t('statusDoneFull'));
+		} catch (error) {
+			this.setQueueItem(bvid, { status: 'failed', message: describeError(error) });
+			this.handleTaskError(error);
+		} finally {
+			this.setBusy(false);
+			this.abortController = null;
+			this.dom.saveButtonEl.disabled = !this.lastResult;
 		}
 	}
 
@@ -435,7 +506,15 @@ export class SummaryView extends ItemView {
 			this.setStatus('save');
 			const settings = this.plugin.settings;
 			const outcome = await saveSummaryToFile(this.app, settings, this.lastResult, {
-				resolveExistingSummary: (latestPath, count) => askExistingSummary(this.app, latestPath, count),
+				resolveExistingSummary: async (latestPath, count) => {
+					// 批量中已选择「应用到全部」时直接采用，不再询问
+					if (this.existingSummaryPolicy !== null) return this.existingSummaryPolicy;
+					const answer = await askExistingSummary(this.app, latestPath, count, {
+						allowApplyAll: this.isBatchRun,
+					});
+					if (answer.applyAll) this.existingSummaryPolicy = answer.choice;
+					return answer.choice;
+				},
 			});
 			if (!outcome) {
 				this.setStatus('success', t('statusCancelledSave'));

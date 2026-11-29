@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildMarkdown, matchExistingSummaryNames, SUMMARY_TAGS } from './markdown';
+import { buildMarkdown, matchExistingSummaryNames, resolveSummaryTags } from './markdown';
 import { DEFAULT_SETTINGS } from '../types';
 import type { AiSummarySettings, VideoMeta } from '../types';
 
@@ -28,9 +28,13 @@ describe('buildMarkdown', () => {
 		expect(md).toContain('cover: "https://img.example.com/a.jpg"');
 		expect(md).toContain('# 测试视频');
 		expect(md).toContain('总结正文');
-		for (const tag of SUMMARY_TAGS) {
+		for (const tag of resolveSummaryTags(settings)) {
 			expect(md).toContain(`#${tag}`);
 		}
+	});
+	it('自定义标签设置生效（逗号分隔并去空白）', () => {
+		const md = buildMarkdown(meta, '正文', { ...settings, noteTags: 'a, b , c' });
+		expect(md).toContain('#a #b #c');
 	});
 	it('关闭 frontmatter 时直接输出正文', () => {
 		const md = buildMarkdown(meta, '正文', { ...settings, writeFrontmatter: false });
