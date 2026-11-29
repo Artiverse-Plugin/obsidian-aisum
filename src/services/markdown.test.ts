@@ -37,6 +37,16 @@ describe('buildMarkdown', () => {
 		const md = buildMarkdown(meta, '正文', { ...settings, noteTags: 'a, b , c' });
 		expect(md).toContain('#a #b #c');
 	});
+	it('更新保留场景：created 覆盖、旧标签并入去重', () => {
+		const md = buildMarkdown(meta, '正文', settings, [], {
+			created: '2025-01-01 00:00:00',
+			extraTags: ['我的标签', 'ai-summary'],
+		});
+		expect(md).toContain('created: "2025-01-01 00:00:00"');
+		expect(md).toContain('#我的标签');
+		expect(md).toContain('#ai-summary');
+		expect(md.match(/#ai-summary/g)).toHaveLength(1);
+	});
 	it('关闭 frontmatter 时直接输出正文', () => {
 		const md = buildMarkdown(meta, '正文', { ...settings, writeFrontmatter: false });
 		expect(md.startsWith('# 测试视频')).toBe(true);

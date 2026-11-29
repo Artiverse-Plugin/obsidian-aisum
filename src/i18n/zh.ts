@@ -10,6 +10,7 @@ export const zh = {
 	ribbonTooltip: '打开 AI 总结',
 	cmdOpenView: '打开 AI 总结页面',
 	cmdClipboard: '总结剪贴板中的 Bilibili 链接',
+	cmdResummarizeNote: '重新总结当前笔记',
 	noticeClipboardEmpty: '剪贴板中没有可用的链接',
 	noticeClipboardReadFail: '无法读取剪贴板，请手动粘贴',
 
@@ -130,6 +131,7 @@ export const zh = {
 	btnTimestampSave: '追加时间戳保存',
 	existingTitle: '发现已有总结',
 	existingPromptTemplate: '该视频已有 {{count}} 份总结，最新一份：',
+	existingOverwriteWarning: '更新将覆盖笔记正文（手写批注会被移除）；原 created 时间与旧标签会保留',
 	btnUpdateLatest: '更新最新一份',
 	btnNewFile: '另存为新文件',
 

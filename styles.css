@@ -453,6 +453,12 @@ body.theme-dark .aisum-conflict-buttons {
 	word-break: break-all;
 }
 
+.aisum-existing-warning {
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+	margin-top: 4px;
+}
+
 .aisum-conflict-buttons {
 	display: flex;
 	flex-direction: column;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	extractJsonAfterMarker,
+	mapApiError,
 	parseB23Code,
 	parseBatchInputs,
 	parseBvidFromInput,
@@ -118,6 +119,24 @@ describe('parseBatchInputs', () => {
 	});
 	it('空输入返回空数组', () => {
 		expect(parseBatchInputs('   ')).toEqual([]);
+	});
+});
+
+describe('mapApiError', () => {
+	it('风控码提示配置 Cookie', () => {
+		expect(mapApiError(-412, '')).toContain('风控');
+		expect(mapApiError(-352, '')).toContain('风控');
+	});
+	it('视频不存在与仅自己可见', () => {
+		expect(mapApiError(-404, '')).toContain('不存在');
+		expect(mapApiError(62002, '')).toContain('不存在');
+		expect(mapApiError(62012, '')).toContain('UP 主');
+	});
+	it('请求错误附带服务端消息', () => {
+		expect(mapApiError(-400, 'bad params')).toContain('bad params');
+	});
+	it('未知错误码透传', () => {
+		expect(mapApiError(12345, '')).toContain('12345');
 	});
 });
 

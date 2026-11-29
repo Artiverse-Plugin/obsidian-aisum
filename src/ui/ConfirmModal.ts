@@ -40,6 +40,10 @@ export class ExistingSummaryModal extends Modal {
 			cls: 'aisum-conflict-path',
 			text: this.latestPath,
 		});
+		this.contentEl.createDiv({
+			cls: 'aisum-existing-warning',
+			text: t('existingOverwriteWarning'),
+		});
 		if (this.allowApplyAll) {
 			new Setting(this.contentEl)
 				.setName(t('existingApplyAll'))

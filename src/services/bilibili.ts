@@ -106,8 +106,8 @@ export async function resolveBvid(input: string, signal?: AbortSignal): Promise<
 	throw new BilibiliError(t('errNoBvid'));
 }
 
-/** 将 Bilibili API 业务错误码转换为用户可读消息 */
-function mapApiError(code: number, message: string): string {
+/** 将 Bilibili API 业务错误码转换为用户可读消息（导出供单元测试） */
+export function mapApiError(code: number, message: string): string {
 	if (code === -412 || code === -352) {
 		return t('errRiskControl');
 	}

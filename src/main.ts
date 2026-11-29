@@ -52,6 +52,23 @@ export default class AiSummaryPlugin extends Plugin {
 			},
 		});
 
+		// 重新总结当前笔记：仅当活动笔记的 frontmatter 含 bvid 时可用
+		this.addCommand({
+			id: 'resummarize-active-note',
+			name: t('cmdResummarizeNote'),
+			checkCallback: (checking: boolean) => {
+				const activeFile = this.app.workspace.getActiveFile();
+				if (!activeFile) return false;
+				const frontmatter = this.app.metadataCache.getFileCache(activeFile)?.frontmatter;
+				const bvid = typeof frontmatter?.bvid === 'string' ? frontmatter.bvid : '';
+				if (!bvid) return false;
+				if (!checking) {
+					void this.openSummaryWithInput(bvid);
+				}
+				return true;
+			},
+		});
+
 		// 外部入口：obsidian://bilibili-aisum?input=<视频链接或 BV 号>
 		// 可配合浏览器书签脚本（bookmarklet）一键把当前页送入总结
 		this.registerObsidianProtocolHandler('bilibili-aisum', (params) => {

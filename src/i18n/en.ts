@@ -12,6 +12,7 @@ export const en: Messages = {
 	ribbonTooltip: 'Open AI Summary',
 	cmdOpenView: 'Open AI summary view',
 	cmdClipboard: 'Summarize Bilibili link from clipboard',
+	cmdResummarizeNote: 'Re-summarize the current note',
 	noticeClipboardEmpty: 'No usable link found in the clipboard',
 	noticeClipboardReadFail: 'Could not read the clipboard; paste the link manually',
 
@@ -137,6 +138,8 @@ export const en: Messages = {
 	btnTimestampSave: 'Save with timestamp',
 	existingTitle: 'Existing summary found',
 	existingPromptTemplate: 'This video already has {{count}} summaries. Latest:',
+	existingOverwriteWarning:
+		'Updating overwrites the note body (handwritten annotations are removed); the original created time and old tags are preserved',
 	btnUpdateLatest: 'Update the latest one',
 	btnNewFile: 'Save as a new file',
 

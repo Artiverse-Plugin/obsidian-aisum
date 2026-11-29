@@ -28,6 +28,16 @@ describe('parseAnkiCards', () => {
 		expect(parseAnkiCards('## 关键概念\n- 无法拆分的一行\n- ok：yes')).toEqual([{ front: 'ok', back: 'yes' }]);
 		expect(parseAnkiCards('没有章节')).toEqual([]);
 	});
+	it('按 front 去重且不超过数量上限', () => {
+		const lines = ['## 关键概念'];
+		for (let i = 0; i < 60; i++) {
+			lines.push(`- t${i}：b${i}`);
+		}
+		lines.push('- t0：重复项');
+		const cards = parseAnkiCards(lines.join('\n'));
+		expect(cards).toHaveLength(50);
+		expect(cards[0]).toEqual({ front: 't0', back: 'b0' });
+	});
 });
 
 describe('buildAnkiCsv', () => {

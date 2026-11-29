@@ -27,7 +27,8 @@ Paste a Bilibili video link or BV id and the plugin automatically fetches video 
 - Optional YAML frontmatter (title, source, BV id, author, publish date, duration, link, model, etc.) plus `pubdate` / `duration_seconds` numeric fields for Dataview sorting and aggregation
 - Optional cover image embedded under the note title
 - Custom note tags (empty = defaults based on the interface language); an English default prompt template is used when the interface language is English
-- Existing-summary detection: finds previous summaries for the same video vault-wide by BV id (not limited to the output folder); update the latest note, with "apply to all" during batch runs
+- Existing-summary detection: finds previous summaries for the same video vault-wide by BV id (not limited to the output folder); update the latest note — the original created time and old tags are preserved, and the overwrite semantics are stated in the dialog; "apply to all" during batch runs
+- Quick-entry command: "Re-summarize the current note" (available when the active note's frontmatter has a BV id)
 - Safe file names (illegal character replacement, length limits, path-traversal protection); output folders created automatically
 - File conflict strategy: append timestamp / overwrite / ask
 - "Test API connection" one-click configuration check

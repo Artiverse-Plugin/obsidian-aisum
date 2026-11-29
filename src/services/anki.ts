@@ -3,13 +3,17 @@ export interface AnkiCard {
 	back: string;
 }
 
+/** Anki 卡片数量上限：防止异常提示词输出导致卡片爆炸 */
+export const ANKI_CARD_LIMIT = 50;
+
 /**
  * 从总结正文解析 Anki 问答卡：定位「关键概念 / Key concepts」章节，
  * 逐条列表项按第一个冒号（中文或英文）拆分为正面/背面。
- * 导出供单元测试。
+ * 按 front 去重且不超过数量上限（导出供单元测试）。
  */
 export function parseAnkiCards(summary: string): AnkiCard[] {
 	const cards: AnkiCard[] = [];
+	const seen = new Set<string>();
 	let inSection = false;
 	for (const rawLine of summary.split('\n')) {
 		const line = rawLine.trim();
@@ -27,7 +31,11 @@ export function parseAnkiCards(summary: string): AnkiCard[] {
 		if (separatorIndex < 0) continue;
 		const front = content.slice(0, separatorIndex).trim();
 		const back = content.slice(separatorIndex + 1).trim();
-		if (front && back) cards.push({ front, back });
+		if (front && back && !seen.has(front)) {
+			seen.add(front);
+			cards.push({ front, back });
+			if (cards.length >= ANKI_CARD_LIMIT) break;
+		}
 	}
 	return cards;
 }

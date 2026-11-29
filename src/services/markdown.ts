@@ -75,8 +75,22 @@ async function ensureFolder(app: App, dir: string): Promise<void> {
 	}
 }
 
+/** 更新已有笔记时需要保留的旧笔记内容 */
+export interface MarkdownPreserve {
+	/** 旧笔记的原始创建时间（created 字段保留，不刷新） */
+	created?: string;
+	/** 旧笔记的自定义标签（并入新标签，去重） */
+	extraTags?: string[];
+}
+
 /** 构建 YAML frontmatter；所有字符串经转义，防止破坏 YAML 结构 */
-function buildFrontmatter(meta: VideoMeta, settings: AiSummarySettings): string {
+function buildFrontmatter(
+	meta: VideoMeta,
+	settings: AiSummarySettings,
+	tags: string[],
+	preserve?: MarkdownPreserve,
+): string {
+	const created = preserve?.created ?? formatDateTime(new Date());
 	const lines = [
 		'---',
 		`title: "${escapeYaml(meta.title)}"`,
@@ -90,12 +104,12 @@ function buildFrontmatter(meta: VideoMeta, settings: AiSummarySettings): string 
 		`duration: "${escapeYaml(formatDuration(meta.duration))}"`,
 		`cover: "${escapeYaml(meta.cover)}"`,
 		`url: "${escapeYaml(meta.url)}"`,
-		`created: "${escapeYaml(formatDateTime(new Date()))}"`,
+		`created: "${escapeYaml(created)}"`,
 		`model: "${escapeYaml(settings.model)}"`,
 		'ai_generated: true',
 		'tags:',
 	];
-	for (const tag of resolveSummaryTags(settings)) {
+	for (const tag of tags) {
 		lines.push(`  - "${escapeYaml(tag)}"`);
 	}
 	lines.push('---');
@@ -108,10 +122,13 @@ export function buildMarkdown(
 	summary: string,
 	settings: AiSummarySettings,
 	notes: string[] = [],
+	preserve?: MarkdownPreserve,
 ): string {
+	// 最终标签集 = 设置标签 ∪ 更新时并入的旧笔记标签；frontmatter 与正文共用同一集合
+	const tags = [...new Set([...resolveSummaryTags(settings), ...(preserve?.extraTags ?? [])])];
 	const parts: string[] = [];
 	if (settings.writeFrontmatter) {
-		parts.push(buildFrontmatter(meta, settings));
+		parts.push(buildFrontmatter(meta, settings, tags, preserve));
 	}
 	const cover = meta.cover.trim();
 	if (settings.embedCover && cover) {
@@ -123,7 +140,7 @@ export function buildMarkdown(
 		parts.push(`> ${t('notePrefix')}${note}`);
 	}
 	parts.push(`## ${t('tagsHeading')}`);
-	parts.push(resolveSummaryTags(settings).map((tag) => `#${tag}`).join(' '));
+	parts.push(tags.map((tag) => `#${tag}`).join(' '));
 	return `${parts.join('\n\n')}\n`;
 }
 
@@ -209,7 +226,7 @@ export async function saveSummaryToFile(
 		}
 		if (choice === 'cancel') return null;
 		if (choice === 'update') {
-			const content = buildMarkdown(result.meta, result.summary, settings, result.notes);
+			const content = buildMarkdown(result.meta, result.summary, settings, result.notes, buildPreserve(app, newest));
 			await app.vault.modify(newest, content);
 			return { path: normalizePath(newest.path), action: 'overwritten' };
 		}
@@ -250,13 +267,30 @@ export async function saveSummaryToFile(
 		// 覆盖策略且同名文件存在：existing 保留，走下方 modify 分支
 	}
 
-	const content = buildMarkdown(result.meta, result.summary, settings, result.notes);
+	const content = buildMarkdown(
+		result.meta,
+		result.summary,
+		settings,
+		result.notes,
+		existing instanceof TFile ? buildPreserve(app, existing) : undefined,
+	);
 	if (existing instanceof TFile) {
 		await app.vault.modify(existing, content);
 		return { path: normalizePath(path), action: 'overwritten' };
 	}
 	await app.vault.create(normalizePath(path), content);
 	return { path: normalizePath(path), action: 'created' };
+}
+
+/** 从旧笔记 frontmatter 提取更新时需保留的内容（原 created 时间与自定义标签） */
+function buildPreserve(app: App, target: TFile): MarkdownPreserve {
+	const frontmatter = app.metadataCache.getFileCache(target)?.frontmatter;
+	return {
+		created: typeof frontmatter?.created === 'string' ? frontmatter.created : undefined,
+		extraTags: Array.isArray(frontmatter?.tags)
+			? (frontmatter.tags as unknown[]).filter((tag): tag is string => typeof tag === 'string')
+			: [],
+	};
 }
 
 /** 保存 Anki 导入用 CSV（与总结同目录、同文件名主体；同名直接覆盖——CSV 为可再生成的派生数据） */
