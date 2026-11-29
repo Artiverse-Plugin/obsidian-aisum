@@ -160,16 +160,19 @@ npm run lint       # ESLint (incl. obsidianmd rules)
 
 ```
 src/
-  main.ts               # Plugin entry: lifecycle, view registration, ribbon, commands, protocol entry, settings migration
-  types.ts              # Settings & domain types, defaults, default prompt template
-  i18n/                 # UI messages (zh / en) and the t() lookup
-  settings.ts           # Settings tab
-  views/SummaryView.ts  # "AI Summary" view (input / status / metadata / preview / history / save)
-  services/bilibili.ts  # BV parsing, metadata (API + page fallback), subtitle/danmaku fetching, cookie check
-  services/llm.ts       # OpenAI-compatible calls (single + streaming), segmented summarization, error mapping
-  services/markdown.ts  # Markdown assembly, existing-summary detection, conflict strategy, saving
-  ui/ConfirmModal.ts    # Existing-summary prompt modal
-  utils/                # Text, fault-tolerant JSON, timeout/cancel/retry utilities
+  main.ts                  # Plugin entry: lifecycle, view registration, ribbon, commands, protocol entry, settings migration
+  types.ts                 # Settings & domain types, defaults, default prompt template
+  i18n/                    # UI messages (zh / en) and the t() lookup
+  settings/                # Settings tab (index) and input-validation components (helpers)
+  views/                   # Summary view: orchestration + DOM / metadata-card / history-panel components
+  services/bilibili.ts     # BV parsing, metadata (API + page fallback), subtitle fetching, cookie check
+  services/danmaku.ts      # Danmaku fetching, XML parsing and sampling
+  services/openai-client.ts# OpenAI-compatible client: single calls, SSE streaming, error mapping, retries
+  services/llm.ts          # Summarization pipeline: segmented distillation (concurrent), prompt assembly
+  services/queue.ts        # Batch queue and input parsing
+  services/markdown.ts     # Markdown assembly, vault-wide existing-summary detection, conflict strategy, saving
+  ui/ConfirmModal.ts       # Existing-summary prompt modal
+  utils/                   # Text, fault-tolerant JSON, timeout/cancel/retry utilities
 ```
 
 ## License

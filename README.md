@@ -160,16 +160,19 @@ npm run lint       # ESLint（含 obsidianmd 规则）
 
 ```
 src/
-  main.ts               # 插件入口：生命周期、视图注册、Ribbon、命令、协议入口、设置迁移
-  types.ts              # 设置与数据类型、默认配置、默认提示词模板
-  i18n/                 # 界面文案（zh / en）与 t() 取词
-  settings.ts           # 设置页
-  views/SummaryView.ts  # “AI 总结”页面（输入/状态/元数据/预览/历史/保存）
-  services/bilibili.ts  # BV 解析、元数据（接口 + 页面兜底）、字幕/弹幕获取、Cookie 校验
-  services/llm.ts       # OpenAI 兼容调用（整体 + 流式）、分段总结、错误映射
-  services/markdown.ts  # Markdown 组装、已有总结检测、冲突策略、保存
-  ui/ConfirmModal.ts    # 已有总结询问弹窗
-  utils/                # 文本、JSON 容错、超时/取消/重试工具
+  main.ts                  # 插件入口：生命周期、视图注册、Ribbon、命令、协议入口、设置迁移
+  types.ts                 # 设置与数据类型、默认配置、默认提示词模板
+  i18n/                    # 界面文案（zh / en）与 t() 取词
+  settings/                # 设置页（index）与输入校验组件（helpers）
+  views/                   # 总结页：编排层 + DOM/元数据卡片/历史面板组件
+  services/bilibili.ts     # BV 解析、元数据（接口 + 页面兜底）、字幕获取、Cookie 校验
+  services/danmaku.ts      # 弹幕拉取、XML 解析与采样
+  services/openai-client.ts# OpenAI 兼容客户端：整体调用、SSE 流式、错误映射、重试
+  services/llm.ts          # 总结流水线：分段提炼（并发）、提示词组装
+  services/queue.ts        # 批量队列与输入解析
+  services/markdown.ts     # Markdown 组装、已有总结检测（vault 级）、冲突策略、保存
+  ui/ConfirmModal.ts       # 已有总结询问弹窗
+  utils/                   # 文本、JSON 容错、超时/取消/重试工具
 ```
 
 ## 许可

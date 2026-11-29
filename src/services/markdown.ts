@@ -144,14 +144,27 @@ export function matchExistingSummaryNames(names: string[], base: string): string
 	});
 }
 
-/** 在输出目录中查找同视频已有总结（最新在前） */
-async function findExistingSummaries(app: App, dir: string, base: string): Promise<TFile[]> {
+/**
+ * 查找同视频已有总结，按最后修改时间降序（最新在前）。
+ * 主检索：metadataCache 按 frontmatter bvid 全 vault 匹配（逐文件读缓存索引，无磁盘读取）；
+ * 兜底：输出目录内按文件名匹配（覆盖无 frontmatter 的旧笔记）。
+ */
+async function findExistingSummaries(app: App, meta: VideoMeta, dir: string, base: string): Promise<TFile[]> {
+	const byPath = new Map<string, TFile>();
+	for (const file of app.vault.getMarkdownFiles()) {
+		if (app.metadataCache.getFileCache(file)?.frontmatter?.bvid !== meta.bvid) continue;
+		byPath.set(file.path, file);
+	}
 	const folder = dir ? app.vault.getAbstractFileByPath(normalizePath(dir)) : app.vault.getRoot();
-	if (!(folder instanceof TFolder)) return [];
-	const files = folder.children.filter(
-		(child): child is TFile => child instanceof TFile && matchExistingSummaryNames([child.name], base).length > 0,
-	);
-	files.sort((a, b) => (a.name < b.name ? 1 : -1));
+	if (folder instanceof TFolder) {
+		for (const child of folder.children) {
+			if (child instanceof TFile && matchExistingSummaryNames([child.name], base).length > 0) {
+				byPath.set(child.path, child);
+			}
+		}
+	}
+	const files = [...byPath.values()];
+	files.sort((a, b) => b.stat.mtime - a.stat.mtime);
 	return files;
 }
 
@@ -173,8 +186,8 @@ export async function saveSummaryToFile(
 
 	const base = buildBaseName(result.meta);
 
-	// 检测同视频已有总结，提供更新入口，避免重复笔记堆积
-	const existingFiles = await findExistingSummaries(app, dir, base);
+	// 检测同视频已有总结（vault 级），提供更新入口，避免重复笔记堆积
+	const existingFiles = await findExistingSummaries(app, result.meta, dir, base);
 	const newest = existingFiles[0];
 	let pickedNew = false;
 	if (newest) {
