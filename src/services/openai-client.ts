@@ -60,15 +60,47 @@ export function toChatParams(settings: AiSummarySettings): ChatParams {
 	};
 }
 
-/** 新版 OpenAI 推理模型（o 系列 / gpt-5 系）要求 max_completion_tokens；其余沿用 max_tokens 以兼容大多数服务商 */
+/** 新版 OpenAI 推理模型（o 系列 / gpt-5 系）：不支持自定义 temperature，max_tokens 需用 max_completion_tokens（导出供单元测试） */
+export function isReasoningModel(model: string): boolean {
+	return /^(o[1-9]\b|o[1-9]-|gpt-5)/i.test(model.trim());
+}
+
+/** 推理模型（o 系/gpt-5）要求 max_completion_tokens；其余沿用 max_tokens 以兼容大多数服务商 */
 export function applyMaxTokens(body: Record<string, unknown>, maxTokens: number, model: string): void {
 	const normalized = Math.floor(maxTokens);
 	if (normalized <= 0) return;
-	if (/^(o[1-9]\b|o[1-9]-|gpt-5)/i.test(model.trim())) {
+	if (isReasoningModel(model)) {
 		body.max_completion_tokens = normalized;
 	} else {
 		body.max_tokens = normalized;
 	}
+}
+
+/**
+ * 构造 /chat/completions 请求体：
+ * - 推理模型（o 系/gpt-5）拒绝自定义 temperature 参数（请求 400），省略后由服务端按固定采样执行
+ * - maxTokens ≤0 时省略上限参数
+ * - stream 时附带 stream_options 以获取用量（服务商明确拒绝该参数时由调用方去除后重试）
+ * （导出供单元测试）
+ */
+export function buildChatBody(
+	params: ChatParams,
+	messages: ChatMessage[],
+	options: { stream?: boolean; includeStreamOptions?: boolean } = {},
+): Record<string, unknown> {
+	const body: Record<string, unknown> = {
+		model: params.model.trim(),
+		messages,
+	};
+	if (!isReasoningModel(params.model)) {
+		body.temperature = Math.min(2, Math.max(0, params.temperature));
+	}
+	applyMaxTokens(body, params.maxTokens, params.model);
+	if (options.stream) {
+		body.stream = true;
+		if (options.includeStreamOptions) body.stream_options = { include_usage: true };
+	}
+	return body;
 }
 
 function normalizeBaseUrl(url: string): string {
@@ -168,12 +200,7 @@ async function sendRequest(
 	signal?: AbortSignal,
 ): Promise<{ status: number; text: string; headers: Record<string, string> }> {
 	const url = `${normalizeBaseUrl(params.baseUrl)}/chat/completions`;
-	const body: Record<string, unknown> = {
-		model: params.model.trim(),
-		messages,
-		temperature: Math.min(2, Math.max(0, params.temperature)),
-	};
-	applyMaxTokens(body, params.maxTokens, params.model);
+	const body = buildChatBody(params, messages);
 
 	try {
 		throwIfCancelled(signal);
@@ -302,15 +329,10 @@ export async function streamChatCompletion(
 				received = false;
 				throwIfCancelled(signal);
 
-				const body: Record<string, unknown> = {
-					model: params.model.trim(),
-					messages,
-					temperature: Math.min(2, Math.max(0, params.temperature)),
+				const body = buildChatBody(params, messages, {
 					stream: true,
-				};
-				// 请求随最终 SSE 块返回用量统计；不认识该参数的服务商会在明确报错后自动去除
-				if (allowStreamOptions) body.stream_options = { include_usage: true };
-				applyMaxTokens(body, params.maxTokens, params.model);
+					includeStreamOptions: allowStreamOptions,
+				});
 
 				let response: Response;
 				try {

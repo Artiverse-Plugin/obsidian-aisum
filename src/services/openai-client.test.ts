@@ -2,11 +2,13 @@ import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { requestUrl } from 'obsidian';
 import {
 	applyMaxTokens,
+	buildChatBody,
 	extractSseDelta,
 	extractSseUsage,
 	extractUsage,
 	fetchModels,
 	getConfigError,
+	isReasoningModel,
 	parseModelsResponse,
 	parseRetryAfterHeader,
 	streamChatCompletion,
@@ -121,6 +123,52 @@ describe('applyMaxTokens', () => {
 		applyMaxTokens(body, 0, 'gpt-4o-mini');
 		expect(body.max_tokens).toBeUndefined();
 		expect(body.max_completion_tokens).toBeUndefined();
+	});
+});
+
+describe('buildChatBody / isReasoningModel', () => {
+	const base: ChatParams = {
+		baseUrl: 'https://api.example.com/v1',
+		apiKey: 'k',
+		model: 'gpt-4o-mini',
+		temperature: 0.3,
+		maxTokens: 4096,
+		timeoutSeconds: 5,
+	};
+	const messages: ChatMessage[] = [{ role: 'user', content: 'hi' }];
+	it('常规模型携带 temperature 与 max_tokens', () => {
+		const body = buildChatBody(base, messages);
+		expect(body.temperature).toBe(0.3);
+		expect(body.max_tokens).toBe(4096);
+		expect(body.max_completion_tokens).toBeUndefined();
+		expect(body.stream).toBeUndefined();
+	});
+	it('推理模型省略 temperature 且使用 max_completion_tokens', () => {
+		for (const model of ['o1', 'o3-mini', 'gpt-5', 'gpt-5-mini']) {
+			const body = buildChatBody({ ...base, model }, messages);
+			expect(body.temperature).toBeUndefined();
+			expect(body.max_completion_tokens).toBe(4096);
+			expect(body.max_tokens).toBeUndefined();
+		}
+	});
+	it('isReasoningModel 边界', () => {
+		expect(isReasoningModel('o1')).toBe(true);
+		expect(isReasoningModel(' o3-mini ')).toBe(true);
+		expect(isReasoningModel('gpt-5-mini')).toBe(true);
+		expect(isReasoningModel('gpt-4o-mini')).toBe(false);
+		expect(isReasoningModel('openai/gpt-4.1')).toBe(false);
+	});
+	it('maxTokens ≤0 时不写入上限参数', () => {
+		const body = buildChatBody({ ...base, maxTokens: 0 }, messages);
+		expect(body.max_tokens).toBeUndefined();
+		expect(body.max_completion_tokens).toBeUndefined();
+	});
+	it('流式选项按需写入', () => {
+		expect(buildChatBody(base, messages, { stream: true }).stream).toBe(true);
+		expect(buildChatBody(base, messages, { stream: true }).stream_options).toBeUndefined();
+		expect(buildChatBody(base, messages, { stream: true, includeStreamOptions: true }).stream_options).toEqual({
+			include_usage: true,
+		});
 	});
 });
 
