@@ -279,12 +279,12 @@ export function pickSubtitleTrack(tracks: SubtitleTrack[], langPrefs: string): S
 	return tracks[0] ?? null;
 }
 
-/** 下载字幕 JSON 并拼接为带时间戳的纯文本 */
-export async function fetchSubtitleContent(subtitleUrl: string): Promise<SubtitleResult> {
+/** 下载字幕 JSON 并拼接为带时间戳的纯文本，轨道来源信息在构造时一并填入 */
+export async function fetchSubtitleContent(track: SubtitleTrack): Promise<SubtitleResult> {
 	let status = 0;
 	let rawText = '';
 	try {
-		const response = await requestUrl({ url: subtitleUrl, method: 'GET', throw: false });
+		const response = await requestUrl({ url: track.url, method: 'GET', throw: false });
 		status = response.status;
 		rawText = response.text;
 	} catch (error) {
@@ -315,8 +315,8 @@ export async function fetchSubtitleContent(subtitleUrl: string): Promise<Subtitl
 	const text = lines.map((line) => `[${formatSubtitleTimestamp(line.from)}] ${line.content}`).join('\n');
 	return {
 		text,
-		trackLan: '',
-		trackDoc: '',
+		trackLan: track.lan,
+		trackDoc: track.lanDoc,
 		lineCount: lines.length,
 	};
 }
@@ -348,8 +348,6 @@ export async function fetchBilibiliResource(
 	if (!track) {
 		throw new BilibiliError('字幕轨道选择失败，接口返回数据异常');
 	}
-	const subtitle = await fetchSubtitleContent(track.url);
-	subtitle.trackLan = track.lan;
-	subtitle.trackDoc = track.lanDoc;
+	const subtitle = await fetchSubtitleContent(track);
 	return { resource, subtitle };
 }

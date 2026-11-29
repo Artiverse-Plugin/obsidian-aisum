@@ -1,7 +1,7 @@
 import { ItemView, MarkdownRenderer, Notice, setIcon, TFile, type WorkspaceLeaf } from 'obsidian';
 import type AiSummaryPlugin from '../main';
 import { fetchBilibiliResource } from '../services/bilibili';
-import { summarizeVideo } from '../services/llm';
+import { getConfigError, summarizeVideo, toChatParams } from '../services/llm';
 import { saveSummaryToFile } from '../services/markdown';
 import { askConflictChoice } from '../ui/ConfirmModal';
 import { VIEW_TYPE_AI_SUMMARY } from '../types';
@@ -193,8 +193,9 @@ export class SummaryView extends ItemView {
 			return;
 		}
 		const settings = this.plugin.settings;
-		if (!settings.apiBaseUrl.trim() || !settings.apiKey.trim() || !settings.model.trim()) {
-			this.showError('请先在插件设置中配置 AI API（API Base URL、API Key、Model）。');
+		const configProblem = getConfigError(toChatParams(settings));
+		if (configProblem) {
+			this.showError(`请先完成 AI API 配置：${configProblem}`);
 			this.setStatus('error');
 			return;
 		}

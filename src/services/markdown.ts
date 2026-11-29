@@ -139,8 +139,17 @@ export async function saveSummaryToFile(
 		}
 		if (choice === 'cancel') return null;
 		if (choice === 'timestamp') {
-			path = filePathFor(dir, withTimestampSuffix(base, new Date()));
+			const stamp = withTimestampSuffix(base, new Date());
+			path = filePathFor(dir, stamp);
 			existing = app.vault.getAbstractFileByPath(normalizePath(path));
+			// 同一秒内连续保存可能再次碰撞：追加序号，确保不覆盖已有笔记
+			for (let seq = 2; existing && seq < 100; seq++) {
+				path = filePathFor(dir, `${stamp}-${seq}`);
+				existing = app.vault.getAbstractFileByPath(normalizePath(path));
+			}
+			if (existing) {
+				throw new Error('无法生成不冲突的保存文件名，请清理输出目录后重试');
+			}
 		}
 	}
 

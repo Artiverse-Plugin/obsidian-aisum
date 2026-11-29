@@ -50,10 +50,17 @@ function normalizeBaseUrl(url: string): string {
 	return url.trim().replace(/\/+$/, '');
 }
 
+/** 校验 API 配置完整性，返回首个问题描述；配置完整时返回 null */
+export function getConfigError(params: ChatParams): string | null {
+	if (!params.baseUrl.trim()) return '未配置 API Base URL，请在插件设置中填写';
+	if (!params.apiKey.trim()) return '未配置 API Key，请在插件设置中填写';
+	if (!params.model.trim()) return '未配置 Model，请在插件设置中填写';
+	return null;
+}
+
 function assertConfigured(params: ChatParams): void {
-	if (!params.baseUrl.trim()) throw new LlmError('未配置 API Base URL，请在插件设置中填写');
-	if (!params.apiKey.trim()) throw new LlmError('未配置 API Key，请在插件设置中填写');
-	if (!params.model.trim()) throw new LlmError('未配置 Model，请在插件设置中填写');
+	const problem = getConfigError(params);
+	if (problem) throw new LlmError(problem);
 }
 
 /** 从接口返回体中提取模型回复文本；兼容 content 为分段数组的情况 */
@@ -214,6 +221,9 @@ export async function summarizeVideo(
 	if (!trimmed) throw new LlmError('字幕内容为空，无法总结');
 	const params = toChatParams(settings);
 	const language = settings.summaryLanguage.trim() || '中文';
+	/** 最终总结的统一 system 约束：单块与分段汇总两条路径共用，防止编造信息 */
+	const system =
+		'你是专业的视频内容总结助手。只基于提供的资料进行总结，不要编造信息；资料不足时明确标注“（字幕中未提及）”。';
 
 	const chunks = splitTranscript(trimmed);
 	if (chunks.length <= 1) {
@@ -224,7 +234,10 @@ export async function summarizeVideo(
 			language,
 			subtitle: trimmed,
 		});
-		const summary = await chatCompletion(params, [{ role: 'user', content: user }]);
+		const summary = await chatCompletion(params, [
+			{ role: 'system', content: system },
+			{ role: 'user', content: user },
+		]);
 		return { summary, chunked: false, chunkCount: 1 };
 	}
 
@@ -241,8 +254,6 @@ export async function summarizeVideo(
 		language,
 		subtitle: finalSubtitle,
 	});
-	const system =
-		'你是专业的视频内容总结助手。只基于提供的资料进行总结，不要编造信息；资料不足时明确标注“（字幕中未提及）”。';
 	const summary = await chatCompletion(params, [
 		{ role: 'system', content: system },
 		{ role: 'user', content: user },
