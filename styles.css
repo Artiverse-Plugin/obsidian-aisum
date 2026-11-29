@@ -743,3 +743,8 @@ body.theme-dark .aisum-conflict-buttons {
 		transition: none !important;
 	}
 }
+
+/* 批量队列聚合重试按钮 */
+.aisum-queue-retry-all {
+	margin-top: 8px;
+}

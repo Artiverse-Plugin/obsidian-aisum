@@ -28,7 +28,7 @@ import type {
 	VideoMeta,
 	VideoPage,
 } from '../types';
-import { CancelledError } from '../utils/net';
+import { CancelledError, throwIfCancelled } from '../utils/net';
 import { describeError, linkifyTimestamps } from '../utils/text';
 import { HistoryPanelView } from './history-panel';
 import type { HistoryEntry } from '../services/history';
@@ -158,7 +158,11 @@ export class SummaryView extends ItemView {
 			onTrackSelect: (track) => void this.switchTrack(track),
 		});
 		this.historyPanel = new HistoryPanelView(this.dom.historyEl, (entry) => void this.openHistoryEntry(entry));
-		this.queuePanel = new QueuePanelView(this.dom.queueEl, (bvid) => void this.retryQueueItem(bvid));
+		this.queuePanel = new QueuePanelView(
+			this.dom.queueEl,
+			(bvid) => void this.retryQueueItem(bvid),
+			(bvids) => void this.retryAllFailed(bvids),
+		);
 		this.setStatus('idle');
 	}
 
@@ -436,6 +440,28 @@ export class SummaryView extends ItemView {
 		});
 	}
 
+	/** 重试批量中全部失败项：共享取消控制器，单条再失败不中断其余重试 */
+	private async retryAllFailed(bvids: string[]): Promise<void> {
+		if (this.running || bvids.length === 0) return;
+		await this.runTask(async (signal) => {
+			let ok = 0;
+			for (const bvid of bvids) {
+				throwIfCancelled(signal);
+				try {
+					this.setQueueItem(bvid, { status: 'running' });
+					await this.runBatchItem(bvid, undefined, signal);
+					this.setQueueItem(bvid, { status: 'done' });
+					ok++;
+				} catch (error) {
+					this.setQueueItem(bvid, { status: 'failed', message: describeError(error) });
+					if (error instanceof CancelledError) throw error;
+					// 单条再失败不中断其余重试；状态与原因已更新到队列面板
+				}
+			}
+			this.setStatus(ok === bvids.length ? 'success' : 'error', t('batchDone', { ok, total: bvids.length }));
+		});
+	}
+
 	/** 按设置拉取弹幕采样；失败只追加提示，不中断总结流程 */
 	private async fetchDanmakuFor(cid: number, notes: string[], signal?: AbortSignal): Promise<void> {
 		const settings = this.plugin.settings;
@@ -551,6 +577,7 @@ export class SummaryView extends ItemView {
 			// 手动转写无视频链接时跳过时间戳链接化
 			summary: meta.url ? linkifyTimestamps(outcome.summary, meta.url, meta.duration) : outcome.summary,
 			notes,
+			usage: outcome.usage,
 		};
 		this.lastResult = result;
 		await this.renderPreview();

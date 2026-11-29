@@ -1,12 +1,14 @@
 import { normalizePath, TAbstractFile, TFile, TFolder, type App } from 'obsidian';
 import { t } from '../i18n';
-import type { AiSummarySettings, SummaryResult, VideoMeta } from '../types';
+import type { AiSummarySettings, SummaryResult, TokenUsage, VideoMeta } from '../types';
 import {
 	escapeYaml,
+	formatDate,
 	formatDateTime,
 	formatDuration,
 	formatUnixDate,
 	normalizeOutputDir,
+	renderTemplate,
 	sanitizeFileName,
 	timestampSuffix,
 } from '../utils/text';
@@ -24,6 +26,17 @@ export interface SaveOptions {
 export interface SaveOutcome {
 	path: string;
 	action: 'created' | 'overwritten';
+}
+
+/** 解析输出目录中的日期变量：{{year}}/{{month}}/{{date}}（如 2026 / 11 / 2026-11-29）；其余内容原样保留（导出供单元测试） */
+export function resolveOutputDir(dir: string, now = new Date()): string {
+	return normalizeOutputDir(
+		renderTemplate(dir, {
+			year: String(now.getFullYear()),
+			month: String(now.getMonth() + 1).padStart(2, '0'),
+			date: formatDate(now),
+		}),
+	);
 }
 
 /** 解析笔记标签：设置中的自定义标签优先；留空按界面语言使用默认标签 */
@@ -89,6 +102,7 @@ function buildFrontmatter(
 	settings: AiSummarySettings,
 	tags: string[],
 	preserve?: MarkdownPreserve,
+	usage?: TokenUsage | null,
 ): string {
 	const created = preserve?.created ?? formatDateTime(new Date());
 	const lines = [
@@ -105,6 +119,8 @@ function buildFrontmatter(
 		`cover: "${escapeYaml(meta.cover)}"`,
 		`url: "${escapeYaml(meta.url)}"`,
 		`created: "${escapeYaml(created)}"`,
+		// 与 duration_seconds 一致的数值字段：Dataview 可对 token 消耗做排序聚合
+		...(usage && usage.totalTokens > 0 ? [`tokens_total: ${Math.max(0, Math.floor(usage.totalTokens))}`] : []),
 		`model: "${escapeYaml(settings.model)}"`,
 		'ai_generated: true',
 		'tags:',
@@ -127,12 +143,13 @@ export function buildMarkdown(
 	notes: string[] = [],
 	preserve?: MarkdownPreserve,
 	transcript?: string,
+	usage?: TokenUsage | null,
 ): string {
 	// 最终标签集 = 设置标签 ∪ 更新时并入的旧笔记标签；frontmatter 与正文共用同一集合
 	const tags = [...new Set([...resolveSummaryTags(settings), ...(preserve?.extraTags ?? [])])];
 	const parts: string[] = [];
 	if (settings.writeFrontmatter) {
-		parts.push(buildFrontmatter(meta, settings, tags, preserve));
+		parts.push(buildFrontmatter(meta, settings, tags, preserve, usage));
 	}
 	const cover = meta.cover.trim();
 	if (settings.embedCover && cover) {
@@ -232,7 +249,7 @@ export async function saveSummaryToFile(
 	result: SummaryResult,
 	options: SaveOptions = {},
 ): Promise<SaveOutcome | null> {
-	const dir = normalizeOutputDir(settings.outputDir);
+	const dir = resolveOutputDir(settings.outputDir);
 	await ensureFolder(app, dir);
 
 	const base = buildBaseName(result.meta);
@@ -254,7 +271,7 @@ export async function saveSummaryToFile(
 		}
 		if (choice === 'cancel') return null;
 		if (choice === 'update') {
-			const content = buildMarkdown(result.meta, result.summary, settings, result.notes, buildPreserve(app, newest), transcript);
+			const content = buildMarkdown(result.meta, result.summary, settings, result.notes, buildPreserve(app, newest), transcript, result.usage);
 			await app.vault.modify(newest, content);
 			return { path: normalizePath(newest.path), action: 'overwritten' };
 		}
@@ -302,6 +319,7 @@ export async function saveSummaryToFile(
 		result.notes,
 		existing instanceof TFile ? buildPreserve(app, existing) : undefined,
 		transcript,
+		result.usage,
 	);
 	if (existing instanceof TFile) {
 		await app.vault.modify(existing, content);
@@ -329,7 +347,7 @@ export async function saveAnkiCsv(
 	meta: VideoMeta,
 	csv: string,
 ): Promise<string> {
-	const dir = normalizeOutputDir(settings.outputDir);
+	const dir = resolveOutputDir(settings.outputDir);
 	await ensureFolder(app, dir);
 	const base = buildBaseName(meta);
 	const path = dir ? `${normalizePath(dir)}/${base}-anki.csv` : `${base}-anki.csv`;
@@ -367,7 +385,7 @@ export async function saveTranscriptFile(
 	meta: VideoMeta,
 	transcript: string,
 ): Promise<string> {
-	const dir = normalizeOutputDir(settings.outputDir);
+	const dir = resolveOutputDir(settings.outputDir);
 	await ensureFolder(app, dir);
 	const base = buildBaseName(meta);
 	const path = dir ? `${normalizePath(dir)}/${base}-transcript.md` : `${base}-transcript.md`;

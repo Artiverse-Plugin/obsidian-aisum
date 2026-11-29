@@ -11,14 +11,20 @@ export interface QueueItem {
 	message?: string;
 }
 
-/** 批量队列面板：逐项状态与失败项重试入口 */
+/** 批量队列面板：逐项状态与失败项重试入口（单条 / 聚合重试全部失败项） */
 export class QueuePanelView {
 	private readonly container: HTMLElement;
 	private readonly onRetry: (bvid: string) => void;
+	private readonly onRetryAll: (bvids: string[]) => void;
 
-	constructor(container: HTMLElement, onRetry: (bvid: string) => void) {
+	constructor(
+		container: HTMLElement,
+		onRetry: (bvid: string) => void,
+		onRetryAll: (bvids: string[]) => void,
+	) {
 		this.container = container;
 		this.onRetry = onRetry;
+		this.onRetryAll = onRetryAll;
 	}
 
 	render(items: QueueItem[]): void {
@@ -55,6 +61,16 @@ export class QueuePanelView {
 					text: t(statusKey),
 				});
 			}
+		}
+		// 多于一个失败项时提供聚合重试入口（单个失败用行内按钮即可）
+		const failedItems = items.filter((item) => item.status === 'failed');
+		if (failedItems.length > 1) {
+			const retryAll = container.createEl('button', {
+				cls: 'aisum-btn aisum-btn-secondary aisum-queue-retry-all',
+				text: t('queueRetryAll', { count: failedItems.length }),
+				attr: { type: 'button' },
+			});
+			retryAll.addEventListener('click', () => this.onRetryAll(failedItems.map((item) => item.bvid)));
 		}
 		container.show();
 	}

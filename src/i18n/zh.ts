@@ -92,6 +92,7 @@ export const zh = {
 	queuePending: '待处理',
 	queueRunning: '进行中',
 	queueRetryHint: '点击重试',
+	queueRetryAll: '重试全部失败项（{{count}}）',
 
 	// 更新弹窗（批量）
 	existingApplyAll: '本批次内不再询问',
@@ -249,7 +250,7 @@ export const zh = {
 	settingsDanmakuDesc: '拉取视频弹幕采样后作为补充材料提供给模型（实验性；弹幕仅作观众反应参考，不当作视频内容）',
 	settingsOutput: '输出',
 	settingsOutputDir: '输出目录',
-	settingsOutputDirDesc: '相对 vault 根目录，不存在时自动创建；留空保存到根目录',
+	settingsOutputDirDesc: '相对 vault 根目录，不存在时自动创建；支持日期变量 {{year}}/{{month}}/{{date}}；留空保存到根目录',
 	settingsFrontmatter: '写入 frontmatter',
 	settingsFrontmatterDesc: '在笔记开头写入视频元数据（标题、链接、作者等）',
 	settingsEmbedCover: '嵌入封面图',

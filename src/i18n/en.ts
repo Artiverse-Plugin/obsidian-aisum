@@ -99,6 +99,7 @@ export const en: Messages = {
 	queuePending: 'Pending',
 	queueRunning: 'Running',
 	queueRetryHint: 'Click to retry',
+	queueRetryAll: 'Retry all failed ({{count}})',
 
 	// Existing-summary modal (batch)
 	existingApplyAll: "Don't ask again for the rest of this batch",
@@ -268,7 +269,7 @@ export const en: Messages = {
 	settingsOutput: 'Output',
 	settingsOutputDir: 'Output folder',
 	settingsOutputDirDesc:
-		'Relative to the vault root; created if missing; empty = vault root',
+		'Relative to the vault root; created if missing; supports date variables {{year}}/{{month}}/{{date}}; empty = vault root',
 	settingsFrontmatter: 'Write frontmatter',
 	settingsFrontmatterDesc: 'Write video metadata (title, link, author…) at the top of the note',
 	settingsEmbedCover: 'Embed cover image',

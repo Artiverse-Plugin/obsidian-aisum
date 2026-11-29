@@ -15,6 +15,8 @@ const SETTINGS_DATA_VERSION = 5;
 export default class AiSummaryPlugin extends Plugin {
 	settings: AiSummarySettings = { ...DEFAULT_SETTINGS };
 	private saveTimer: number | null = null;
+	/** 设置页实例引用：外部设置变更时同步重渲染 */
+	private settingsTab?: AiSummarySettingTab;
 
 	async onload() {
 		await this.loadSettings();
@@ -75,7 +77,8 @@ export default class AiSummaryPlugin extends Plugin {
 			void this.openSummaryWithInput(params.input ?? params.url ?? params.bv ?? '');
 		});
 
-		this.addSettingTab(new AiSummarySettingTab(this.app, this));
+		this.settingsTab = new AiSummarySettingTab(this.app, this);
+		this.addSettingTab(this.settingsTab);
 	}
 
 	onunload() {
@@ -114,6 +117,10 @@ export default class AiSummaryPlugin extends Plugin {
 	async onExternalSettingsChange(): Promise<void> {
 		await this.loadSettings();
 		setLocale(this.settings.uiLanguage);
+		// 设置页打开中（DOM 已挂载）时同步重渲染，避免基于旧值编辑覆盖同步结果
+		if (this.settingsTab?.containerEl.isConnected) {
+			this.settingsTab.rerender();
+		}
 	}
 
 	async loadSettings() {

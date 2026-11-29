@@ -190,6 +190,13 @@ export interface SubtitleResult {
 	lineCount: number;
 }
 
+/** 一次调用的用量统计（服务商未返回 usage 时为 null） */
+export interface TokenUsage {
+	promptTokens: number;
+	completionTokens: number;
+	totalTokens: number;
+}
+
 export interface SummaryResult {
 	meta: VideoMeta;
 	subtitle: SubtitleResult;
@@ -197,6 +204,8 @@ export interface SummaryResult {
 	summary: string;
 	/** 生成方式说明，例如“字幕较长，已分段总结后汇总” */
 	notes: string[];
+	/** 本次生成的 token 用量；写入 frontmatter `tokens_total` 供 Dataview 聚合，服务商未返回时缺省 */
+	usage?: TokenUsage | null;
 }
 
 export const DEFAULT_SETTINGS: AiSummarySettings = {

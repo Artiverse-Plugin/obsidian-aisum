@@ -1,6 +1,6 @@
 import { requestUrl } from 'obsidian';
 import { t } from '../i18n';
-import type { AiSummarySettings } from '../types';
+import type { AiSummarySettings, TokenUsage } from '../types';
 import { CancelledError, throwIfCancelled, withCancellation, withRetry, withTimeout } from '../utils/net';
 import { asArray, asNumber, asRecord, asString, pick, safeParseJson } from '../utils/json';
 import { describeError, truncate } from '../utils/text';
@@ -20,12 +20,8 @@ export interface ChatParams {
 	timeoutSeconds: number;
 }
 
-/** 一次调用的用量统计（服务商未返回 usage 时为 null） */
-export interface TokenUsage {
-	promptTokens: number;
-	completionTokens: number;
-	totalTokens: number;
-}
+/** 一次调用的用量统计：类型定义自 types 导入（数据形状归 types.ts 所有），此处原样再导出保持既有引用路径 */
+export type { TokenUsage };
 
 /** 一次调用的完整结果：回复文本 + 可选用量统计 */
 export interface LlmResult {

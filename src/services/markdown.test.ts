@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildMarkdown, buildTranscriptMarkdown, matchExistingSummaryNames, resolveSummaryTags } from './markdown';
+import { buildMarkdown, buildTranscriptMarkdown, matchExistingSummaryNames, resolveOutputDir, resolveSummaryTags } from './markdown';
 import { DEFAULT_SETTINGS } from '../types';
 import type { AiSummarySettings, VideoMeta } from '../types';
 
@@ -95,6 +95,39 @@ describe('buildMarkdown 字幕附录', () => {
 			'[00:00] 前\n```\n[00:05] 后',
 		);
 		expect(md).toContain('> ````');
+	});
+});
+
+describe('resolveOutputDir', () => {
+	const now = new Date(2026, 10, 29); // 2026-11-29 本地时间
+	it('解析日期变量并保留普通路径', () => {
+		expect(resolveOutputDir('AI总结/{{year}}/{{month}}', now)).toBe('AI总结/2026/11');
+		expect(resolveOutputDir('{{date}}/笔记', now)).toBe('2026-11-29/笔记');
+		expect(resolveOutputDir('AI总结', now)).toBe('AI总结');
+	});
+	it('未知占位符原样保留，首尾斜杠规范化', () => {
+		expect(resolveOutputDir('/{{title}}/{{month}}/', now)).toBe('{{title}}/11');
+	});
+});
+
+describe('buildMarkdown tokens_total', () => {
+	it('有用量时 frontmatter 写入 tokens_total 数值字段', () => {
+		const md = buildMarkdown(meta, '正文', settings, [], undefined, undefined, {
+			promptTokens: 100,
+			completionTokens: 23,
+			totalTokens: 123,
+		});
+		expect(md).toContain('tokens_total: 123');
+	});
+	it('无用量时不写入该字段', () => {
+		const mdNone = buildMarkdown(meta, '正文', settings);
+		expect(mdNone).not.toContain('tokens_total');
+		const mdZero = buildMarkdown(meta, '正文', settings, [], undefined, undefined, {
+			promptTokens: 0,
+			completionTokens: 0,
+			totalTokens: 0,
+		});
+		expect(mdZero).not.toContain('tokens_total');
 	});
 });
 
