@@ -645,7 +645,11 @@ body.theme-dark .aisum-conflict-buttons {
 }
 
 .aisum-queue-item-retry {
+	background: none;
+	border: none;
 	cursor: pointer;
+	font-size: 12px;
+	padding: 0;
 	text-decoration: underline;
 }
 

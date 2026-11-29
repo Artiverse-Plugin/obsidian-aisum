@@ -80,7 +80,6 @@ export const zh = {
 
 	// 会话历史
 	historyTitle: '本次会话历史',
-	historyRerun: '未保存（点击重新总结）',
 
 	// 批量队列面板
 	queueTitle: '批量队列',

@@ -85,7 +85,6 @@ export const en: Messages = {
 
 	// Session history
 	historyTitle: 'Session history',
-	historyRerun: 'Not saved (click to summarize again)',
 
 	// Batch queue panel
 	queueTitle: 'Batch queue',

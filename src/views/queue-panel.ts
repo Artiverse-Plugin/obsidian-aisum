@@ -41,14 +41,19 @@ export class QueuePanelView {
 						: item.status === 'done'
 							? 'statusDone'
 							: 'statusFailed';
-			const status = row.createSpan({
-				cls: `aisum-queue-item-status aisum-queue-item-${item.status}`,
-				text: t(statusKey),
-			});
 			if (item.status === 'failed') {
-				status.addClass('aisum-queue-item-retry');
-				if (item.message) status.setAttr('title', item.message);
-				status.addEventListener('click', () => this.onRetry(item.bvid));
+				// 失败项：真实按钮承载重试交互（a11y），完整错误信息放在 title
+				const retry = row.createEl('button', {
+					cls: 'aisum-queue-item-status aisum-queue-item-failed aisum-queue-item-retry',
+					text: `${t('statusFailed')} · ${t('queueRetryHint')}`,
+					attr: { type: 'button', title: item.message ?? '' },
+				});
+				retry.addEventListener('click', () => this.onRetry(item.bvid));
+			} else {
+				row.createSpan({
+					cls: `aisum-queue-item-status aisum-queue-item-${item.status}`,
+					text: t(statusKey),
+				});
 			}
 		}
 		container.show();
