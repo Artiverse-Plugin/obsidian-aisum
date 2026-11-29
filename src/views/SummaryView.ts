@@ -413,6 +413,7 @@ export class SummaryView extends ItemView {
 				}),
 			);
 		}
+		void this.refreshHistory();
 	}
 
 	/** 批量单条任务：获取资源 → 弹幕 → 总结（自动保存） */
@@ -459,6 +460,7 @@ export class SummaryView extends ItemView {
 				throw error;
 			}
 		});
+		void this.refreshHistory();
 	}
 
 	/** 重试批量中全部失败项：共享取消控制器，单条再失败不中断其余重试 */
@@ -481,6 +483,7 @@ export class SummaryView extends ItemView {
 			}
 			this.setStatus(ok === bvids.length ? 'success' : 'error', t('batchDone', { ok, total: bvids.length }));
 		});
+		void this.refreshHistory();
 	}
 
 	/** 按设置拉取弹幕采样；失败只追加提示，不中断总结流程 */
@@ -609,7 +612,10 @@ export class SummaryView extends ItemView {
 		if (settings.autoSave) {
 			await this.save({ openNote: options?.openNote, result });
 		}
-		void this.refreshHistory();
+		// 批量路径在队列结束后统一刷新历史，避免每条完成都全库扫描
+		if (!this.isBatchRun) {
+			void this.refreshHistory();
+		}
 	}
 
 	/** 统一处理 run/switchPage/switchTrack 的失败：取消视为中性状态，其余展示错误 */

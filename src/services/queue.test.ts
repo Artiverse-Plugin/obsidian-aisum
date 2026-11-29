@@ -1,6 +1,40 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { CancelledError } from '../utils/net';
-import { runBatchQueue } from './queue';
+import { resolveBatchBvids, runBatchQueue } from './queue';
+import { resolveBvid } from './bilibili';
+
+vi.mock('./bilibili', async (importOriginal) => ({
+	...(await importOriginal<typeof import('./bilibili')>()),
+	resolveBvid: vi.fn(),
+}));
+
+const resolveBvidMock = vi.mocked(resolveBvid);
+
+describe('resolveBatchBvids', () => {
+	it('并发展开候选并保持输入顺序去重', async () => {
+		resolveBvidMock.mockImplementation(async (input: string) => `BV_${input}`);
+		const bvids = await resolveBatchBvids('BV1abcDEFghi BV1xyzWVUTsr BV1abcDEFghi BV1qrsTUVwxy');
+		expect(bvids).toEqual(['BV_BV1abcDEFghi', 'BV_BV1xyzWVUTsr', 'BV_BV1qrsTUVwxy']);
+	});
+	it('任一候选解析失败即整体失败', async () => {
+		resolveBvidMock.mockImplementation(async (input: string) => {
+			if (input === 'BV1badEFGHij') throw new Error('无法解析');
+			return `BV_${input}`;
+		});
+		await expect(resolveBatchBvids('BV1abcDEFghi BV1badEFGHij BV1qrsTUVwxy')).rejects.toThrow('无法解析');
+	});
+	it('取消信号中止并上抛', async () => {
+		const controller = new AbortController();
+		resolveBvidMock.mockImplementation(async () => {
+			controller.abort();
+			return 'BV_x';
+		});
+		await expect(resolveBatchBvids('BV1abcDEFghi BV1xyzWVUTsr', controller.signal)).rejects.toThrow(CancelledError);
+	});
+	it('空输入返回空数组', async () => {
+		await expect(resolveBatchBvids('   ')).resolves.toEqual([]);
+	});
+});
 
 describe('runBatchQueue', () => {
 	it('顺序执行全部任务并返回成功数', async () => {

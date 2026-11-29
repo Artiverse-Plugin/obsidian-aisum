@@ -4,6 +4,7 @@ import type { Locale } from './i18n/locale';
 import { AiSummarySettingTab } from './settings';
 import { migrateSettings } from './settings/migrate';
 import { extractTranscriptAppendix } from './services/markdown';
+import { parseAidFromInput, parseB23Code, parseBvidFromInput } from './services/bilibili';
 import { SummaryView } from './views/SummaryView';
 import { DEFAULT_SETTINGS, VIEW_TYPE_AI_SUMMARY } from './types';
 import type { AiSummarySettings } from './types';
@@ -48,13 +49,26 @@ export default class AiSummaryPlugin extends Plugin {
 				try {
 					text = await navigator.clipboard.readText();
 				} catch {
-					// 无权限或不支持读取时按空处理，打开页面后手动粘贴
+					// 无权限或不支持读取时打开页面，用户可手动粘贴
 					new Notice(t('noticeClipboardReadFail'));
+					await this.activateSummaryView();
+					return;
 				}
 				if (!text.trim()) {
 					new Notice(t('noticeClipboardEmpty'));
+					await this.activateSummaryView();
+					return;
 				}
-				await this.openSummaryWithInput(text);
+				// 剪贴板含视频链接（BV/b23/av）时走视频流程；纯文本按转写预填手动模式
+				if (parseBvidFromInput(text) || parseB23Code(text) || parseAidFromInput(text)) {
+					await this.openSummaryWithInput(text);
+					return;
+				}
+				await this.activateSummaryView();
+				const view = this.app.workspace.getLeavesOfType(VIEW_TYPE_AI_SUMMARY)[0]?.view;
+				if (view instanceof SummaryView) {
+					view.runWithManualTranscript(text);
+				}
 			},
 		});
 

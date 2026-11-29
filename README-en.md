@@ -158,6 +158,7 @@ Other than the above, the plugin sends no data anywhere else.
 - **Subtitle dependency**: summaries are based entirely on subtitles and metadata. When a video has no CC subtitles, AI subtitles require a login cookie, or risk control kicks in, the plugin reports a clear error instead of producing low-quality content
 - **API risk**: Bilibili has no official public API; endpoints may change or trigger risk control (-412/-352) at any time. Configuring a cookie improves success rates
 - **Duration limits**: very long subtitles are distilled in segments and merged, so some detail loss is inevitable; subtitle timestamps are kept as raw data without chapter alignment
+- **Concurrent batches**: with concurrency >1 the preview pane does not stream (increments from parallel tasks would interleave); requests fall back to single-response mode automatically
 - **Danmaku-assisted summary**: experimental; the danmaku API is an unofficial legacy endpoint. If its structure changes, the summary automatically degrades to exclude danmaku
 - **Mobile**: no Node/Electron-specific APIs are used; the desktop experience is well exercised — see [docs/testing-checklist.md](docs/testing-checklist.md) for the mobile verification checklist
 - Summary quality depends on the model and subtitle quality; verify key information yourself
@@ -187,16 +188,16 @@ src/
   main.ts                  # Plugin entry: lifecycle, view registration, ribbon, commands, protocol entry, settings migration
   types.ts                 # Settings & domain types, defaults, default prompt template
   i18n/                    # UI messages (zh / en) and the t() lookup
-  settings/                # Settings tab (index) and input-validation components (helpers)
-  views/                   # Summary view: orchestration + DOM / metadata-card / history-panel components
-  services/bilibili.ts     # BV parsing, metadata (API + page fallback), subtitle fetching, cookie check
+  settings/                # Settings tab (index, declarative rendering + search definitions), profile/preset management (profiles), migration (migrate), validation components (helpers)
+  views/                   # Summary view: orchestration + DOM / metadata-card / history / queue-panel components
+  services/bilibili.ts     # BV/av parsing, metadata (API + page fallback), subtitle & chapter fetching, cookie check
   services/danmaku.ts      # Danmaku fetching, XML parsing and sampling
-  services/openai-client.ts# OpenAI-compatible client: single calls, SSE streaming, error mapping, retries
-  services/llm.ts          # Summarization pipeline: segmented distillation (concurrent), prompt assembly
-  services/queue.ts        # Batch queue and input parsing
-  services/markdown.ts     # Markdown assembly, vault-wide existing-summary detection, conflict strategy, saving
+  services/openai-client.ts# OpenAI-compatible client: single calls, SSE streaming, error mapping, retries (incl. Retry-After)
+  services/llm.ts          # Summarization pipeline: segmented distillation (concurrent + fault-tolerant), prompt assembly
+  services/queue.ts        # Batch queue (adjustable concurrency), input parsing (parallel expansion)
+  services/markdown.ts     # Markdown assembly, vault-wide existing-summary detection, conflict strategy, transcript appendix/companion file, saving
   ui/ConfirmModal.ts       # Existing-summary prompt modal
-  utils/                   # Text, fault-tolerant JSON, timeout/cancel/retry utilities
+  utils/                   # Text, fault-tolerant JSON, timeout/cancel/retry (incl. suggested delay) utilities
 ```
 
 ## License

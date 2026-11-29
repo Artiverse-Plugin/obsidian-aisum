@@ -158,6 +158,7 @@ tags:
 - **字幕依赖**：总结完全基于视频字幕与元数据。视频没有 CC 字幕、AI 字幕需要登录态、或被风控时，会明确报错而不是生成低质量内容
 - **接口风险**：Bilibili 无公开官方 API，接口随时可能变更或触发风控（-412/-352）；配置 cookie 可提高成功率
 - **时长限制**：超长视频字幕会被分段提炼后汇总，细节损失在所难免；字幕时间戳仅保留原始数据，不做章节对齐
+- **并发批量**：并发 >1 时预览区不流式刷新（多任务增量会互相交错），自动改用整体请求；批量保存始终不自动打开笔记
 - **弹幕辅助总结**：实验性功能；弹幕接口为非官方历史接口，若返回结构变化会自动降级为不含弹幕的总结
 - **移动端**：未使用 Node/Electron 专属 API；桌面端已充分使用，移动端验证清单见 [docs/testing-checklist.md](docs/testing-checklist.md)
 - 总结质量取决于模型与字幕质量，请自行核对关键信息
@@ -187,16 +188,16 @@ src/
   main.ts                  # 插件入口：生命周期、视图注册、Ribbon、命令、协议入口、设置迁移
   types.ts                 # 设置与数据类型、默认配置、默认提示词模板
   i18n/                    # 界面文案（zh / en）与 t() 取词
-  settings/                # 设置页（index）与输入校验组件（helpers）
-  views/                   # 总结页：编排层 + DOM/元数据卡片/历史面板组件
-  services/bilibili.ts     # BV 解析、元数据（接口 + 页面兜底）、字幕获取、Cookie 校验
+  settings/                # 设置页（index，声明式渲染 + 全局搜索定义）、档案/预设管理（profiles）、迁移（migrate）、校验组件（helpers）
+  views/                   # 总结页：编排层 + DOM/元数据卡片/历史/队列面板组件
+  services/bilibili.ts     # BV/av 解析、元数据（接口 + 页面兜底）、字幕与看点获取、Cookie 校验
   services/danmaku.ts      # 弹幕拉取、XML 解析与采样
-  services/openai-client.ts# OpenAI 兼容客户端：整体调用、SSE 流式、错误映射、重试
-  services/llm.ts          # 总结流水线：分段提炼（并发）、提示词组装
-  services/queue.ts        # 批量队列与输入解析
-  services/markdown.ts     # Markdown 组装、已有总结检测（vault 级）、冲突策略、保存
+  services/openai-client.ts# OpenAI 兼容客户端：整体调用、SSE 流式、错误映射、重试（含 Retry-After）
+  services/llm.ts          # 总结流水线：分段提炼（并发 + 容错）、提示词组装
+  services/queue.ts        # 批量队列（可调并发）、输入解析（并发展开）
+  services/markdown.ts     # Markdown 组装、已有总结检测（vault 级）、冲突策略、字幕附录/伴生文件、保存
   ui/ConfirmModal.ts       # 已有总结询问弹窗
-  utils/                   # 文本、JSON 容错、超时/取消/重试工具
+  utils/                   # 文本、JSON 容错、超时/取消/重试（含建议延迟）工具
 ```
 
 ## 许可

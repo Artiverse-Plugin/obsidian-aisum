@@ -55,6 +55,13 @@ function migrateProviders(settings: AiSummarySettings): void {
 		(profile): profile is ProviderProfile =>
 			!!profile && typeof profile === 'object' && typeof profile.name === 'string' && profile.name.trim() !== '',
 	);
+	// 同名档案去重（手编 data.json 或 Sync 合并可能产生）：镜像/切换逻辑按 name 查找，保留首个
+	const seenProfiles = new Set<string>();
+	settings.providers = settings.providers.filter((profile) => {
+		if (seenProfiles.has(profile.name)) return false;
+		seenProfiles.add(profile.name);
+		return true;
+	});
 	if (settings.providers.length === 0) {
 		settings.providers = [
 			{
@@ -98,6 +105,13 @@ function migratePromptPresets(settings: AiSummarySettings): void {
 			preset.name.trim() !== '' &&
 			typeof preset.template === 'string',
 	);
+	// 同名预设去重：切换逻辑按 name 查找，保留首个
+	const seenPresets = new Set<string>();
+	settings.promptPresets = settings.promptPresets.filter((preset) => {
+		if (seenPresets.has(preset.name)) return false;
+		seenPresets.add(preset.name);
+		return true;
+	});
 	if (settings.promptPresets.length === 0) {
 		settings.promptPresets = [{ name: fallbackName, template: settings.promptTemplate }];
 		settings.activePromptPreset = fallbackName;

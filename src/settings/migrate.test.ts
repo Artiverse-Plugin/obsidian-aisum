@@ -53,4 +53,23 @@ describe('migrateSettings', () => {
 		expect(migrateSettings({ batchConcurrency: 0.5 }, 4).batchConcurrency).toBe(1);
 		expect(migrateSettings({ batchConcurrency: 3 }, 4).batchConcurrency).toBe(3);
 	});
+	it('同名档案与预设去重保留首个', () => {
+		const settings = migrateSettings(
+			{
+				providers: [
+					{ name: 'A', baseUrl: 'https://first', apiKey: 'k1', model: 'm1', temperature: 0.1, maxTokens: 100, timeoutSeconds: 30 },
+					{ name: 'A', baseUrl: 'https://second', apiKey: 'k2', model: 'm2', temperature: 0.2, maxTokens: 200, timeoutSeconds: 60 },
+				],
+				promptPresets: [
+					{ name: 'P', template: 'first' },
+					{ name: 'P', template: 'second' },
+				],
+			},
+			6,
+		);
+		expect(settings.providers).toHaveLength(1);
+		expect(settings.providers[0]?.baseUrl).toBe('https://first');
+		expect(settings.promptPresets).toHaveLength(1);
+		expect(settings.promptPresets[0]?.template).toBe('first');
+	});
 });

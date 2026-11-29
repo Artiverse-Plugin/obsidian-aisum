@@ -47,15 +47,41 @@ export async function runBatchQueue(
 	return { ok: total - failures.length, total, failures };
 }
 
-/** 解析批量输入为去重后的 BV 号列表（短链逐个展开；解析失败视为整体失败并上抛） */
+/**
+ * 解析批量输入为去重后的 BV 号列表（短链/av 号需逐个请求，并发 3 展开）。
+ * 保持原语义：任一候选解析失败即整体失败（取消除外）；解析结果保持输入顺序并去重。
+ */
 export async function resolveBatchBvids(input: string, signal?: AbortSignal): Promise<string[]> {
 	const candidates = parseBatchInputs(input);
-	const bvids: string[] = [];
-	for (const candidate of candidates) {
-		throwIfCancelled(signal);
-		const bvid = await resolveBvid(candidate, signal);
-		if (!bvids.includes(bvid)) bvids.push(bvid);
-	}
+	const resolved: (string | undefined)[] = Array.from<string | undefined>({ length: candidates.length });
+	let nextIndex = 0;
+	let firstError: Error | undefined;
+
+	const runWorker = async (): Promise<void> => {
+		for (;;) {
+			throwIfCancelled(signal);
+			const index = nextIndex;
+			nextIndex++;
+			if (index >= candidates.length) return;
+			try {
+				resolved[index] = await resolveBvid(candidates[index] ?? '', signal);
+			} catch (error) {
+				if (error instanceof CancelledError) throw error;
+				// 记录首个错误并停止本 worker：其余已发起的请求收敛后整体失败
+				firstError ??= error instanceof Error ? error : new Error(describeError(error));
+				return;
+			}
+		}
+	};
+
+	const workerCount = Math.max(1, Math.min(3, candidates.length));
+	await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
 	throwIfCancelled(signal);
+	if (firstError) throw firstError;
+
+	const bvids: string[] = [];
+	for (const bvid of resolved) {
+		if (bvid && !bvids.includes(bvid)) bvids.push(bvid);
+	}
 	return bvids;
 }
