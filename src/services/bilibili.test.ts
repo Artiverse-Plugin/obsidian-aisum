@@ -4,6 +4,7 @@ import {
 	extractChapters,
 	extractJsonAfterMarker,
 	mapApiError,
+	parseAidFromInput,
 	parseB23Code,
 	parseBatchInputs,
 	parseBvidFromInput,
@@ -52,6 +53,22 @@ describe('parsePageParam', () => {
 		expect(parsePageParam('https://www.bilibili.com/video/BV1abcDEFghi?page=3')).toBeNull();
 		expect(parsePageParam('https://www.bilibili.com/video/BV1abcDEFghi?p=0')).toBeNull();
 		expect(parsePageParam('https://www.bilibili.com/video/BV1abcDEFghi?p=')).toBeNull();
+	});
+});
+
+describe('parseAidFromInput', () => {
+	it('解析 av 号（大小写与 URL 形式）', () => {
+		expect(parseAidFromInput('av170001')).toBe(170001);
+		expect(parseAidFromInput('AV170001')).toBe(170001);
+		expect(parseAidFromInput('https://www.bilibili.com/video/av170001/?p=2')).toBe(170001);
+		expect(parseAidFromInput('https://b23.tv/av170001')).toBe(170001);
+	});
+	it('BV 号内嵌 av 字样与普通文本不误匹配', () => {
+		// BV 号内 "av" 前是词字符、后非数字，均不构成边界
+		expect(parseAidFromInput('BV1av1234567')).toBeNull();
+		expect(parseAidFromInput('BV1avDxEFGhi')).toBeNull();
+		expect(parseAidFromInput('随便聊聊 av 是什么')).toBeNull();
+		expect(parseAidFromInput('')).toBeNull();
 	});
 });
 

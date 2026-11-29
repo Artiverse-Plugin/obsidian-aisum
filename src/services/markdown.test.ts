@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { buildMarkdown, buildTranscriptMarkdown, matchExistingSummaryNames, resolveOutputDir, resolveSummaryTags } from './markdown';
+import {
+	buildMarkdown,
+	buildTranscriptMarkdown,
+	extractTranscriptAppendix,
+	matchExistingSummaryNames,
+	resolveOutputDir,
+	resolveSummaryTags,
+} from './markdown';
 import { DEFAULT_SETTINGS } from '../types';
 import type { AiSummarySettings, VideoMeta } from '../types';
 
@@ -128,6 +135,35 @@ describe('buildMarkdown tokens_total', () => {
 			totalTokens: 0,
 		});
 		expect(mdZero).not.toContain('tokens_total');
+	});
+});
+
+describe('extractTranscriptAppendix', () => {
+	it('与 buildMarkdown 附录格式往返一致', () => {
+		const md = buildMarkdown(
+			meta,
+			'正文',
+			{ ...settings, transcriptSaveMode: 'appendix' },
+			[],
+			undefined,
+			'[00:00] 第一句\n[00:05] 第二句',
+		);
+		expect(extractTranscriptAppendix(md)).toBe('[00:00] 第一句\n[00:05] 第二句');
+	});
+	it('字幕含 ``` 行时构建器使用更长围栏，提取仍正确', () => {
+		const md = buildMarkdown(
+			meta,
+			'正文',
+			{ ...settings, transcriptSaveMode: 'appendix' },
+			[],
+			undefined,
+			'[00:00] 前\n```\n[00:05] 后',
+		);
+		expect(extractTranscriptAppendix(md)).toBe('[00:00] 前\n```\n[00:05] 后');
+	});
+	it('无附录、无围栏或空附录返回 null', () => {
+		expect(extractTranscriptAppendix('# 普通笔记\n\n正文')).toBeNull();
+		expect(extractTranscriptAppendix('> [!quote]- 只有标注行')).toBeNull();
 	});
 });
 

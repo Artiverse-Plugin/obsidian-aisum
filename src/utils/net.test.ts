@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	CancelledError,
+	suggestedRetryDelay,
 	throwIfCancelled,
 	withCancellation,
 	withRetry,
@@ -75,6 +76,33 @@ describe('withRetry', () => {
 		);
 		expect(result).toBe('ok');
 		expect(calls).toBe(3);
+	});
+	it('suggestedRetryDelay 仅在正数数值时生效', () => {
+		const err = new Error('x') as Error & { retryAfterMs?: unknown };
+		expect(suggestedRetryDelay(err)).toBeUndefined();
+		err.retryAfterMs = 100;
+		expect(suggestedRetryDelay(err)).toBe(100);
+		err.retryAfterMs = -5;
+		expect(suggestedRetryDelay(err)).toBeUndefined();
+		expect(suggestedRetryDelay(new Error('plain'))).toBeUndefined();
+	});
+	it('错误携带 retryAfterMs 时取建议延迟与退避的较大者', async () => {
+		const error = new Error('rate limited') as Error & { retryAfterMs?: number };
+		error.retryAfterMs = 60;
+		let calls = 0;
+		const start = Date.now();
+		await expect(
+			withRetry(
+				async () => {
+					calls++;
+					throw error;
+				},
+				{ maxAttempts: 2, baseDelayMs: 5, shouldRetry: () => true },
+			),
+		).rejects.toThrow('rate limited');
+		// 首次重试至少等待建议的 60ms（同量级退避仅 ~5ms）
+		expect(Date.now() - start).toBeGreaterThanOrEqual(55);
+		expect(calls).toBe(2);
 	});
 	it('不可重试错误立即上抛', async () => {
 		let calls = 0;

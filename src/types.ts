@@ -117,14 +117,22 @@ export interface AiSummarySettings {
 	activePromptPreset: string;
 	/** 批量总结并发度（1-3）；1 为顺序处理 */
 	batchConcurrency: number;
+	/** 长字幕分段的单块字符上限（1000-100000）；模型上下文更大时可调高 */
+	chunkCharLimit: number;
+	/** 总结页「最近总结」面板显示的条目数（1-50） */
+	historyLimit: number;
 }
 
-/** 一套 API 供应商配置（切换时镜像到顶层 apiBaseUrl/apiKey/model） */
+/** 一套 API 供应商配置（切换时镜像到顶层同名字段） */
 export interface ProviderProfile {
 	name: string;
 	baseUrl: string;
 	apiKey: string;
 	model: string;
+	/** 该档案的采样参数；v5 及更早档案缺省时由迁移回填为当时的全局值 */
+	temperature: number;
+	maxTokens: number;
+	timeoutSeconds: number;
 }
 
 /** 一套提示词模板预设（切换时模板镜像到顶层 promptTemplate） */
@@ -235,4 +243,7 @@ export const DEFAULT_SETTINGS: AiSummarySettings = {
 	promptPresets: [],
 	activePromptPreset: '',
 	batchConcurrency: 1,
+	// 中文约对应数千 token，适配常见 32k 上下文模型
+	chunkCharLimit: 6000,
+	historyLimit: 8,
 };

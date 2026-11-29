@@ -1,6 +1,6 @@
 import { App, Notice, PluginSettingTab, Setting } from 'obsidian';
 import type { SettingDefinitionItem } from 'obsidian';
-import { setLocale, t } from '../i18n';
+import { t } from '../i18n';
 import { LOCALE_OPTIONS } from '../i18n/registry';
 import type { Messages } from '../i18n/zh';
 import type AiSummaryPlugin from '../main';
@@ -71,16 +71,108 @@ function dropdownRow(
 	};
 }
 
+/** 数值输入行构建器工厂：占位符 + 范围校验 + 落盘（非法值红框内联提示） */
+function numberRow(options: {
+	nameKey: keyof Messages;
+	descKey: keyof Messages;
+	placeholder: string;
+	read: (settings: AiSummarySettings) => number;
+	validate: (value: string) => string | null;
+	apply: (tab: AiSummarySettingTab, value: number) => void;
+}): RowBuilder {
+	return (setting, tab) => {
+		populateValidatedSetting(setting, {
+			name: t(options.nameKey),
+			desc: t(options.descKey),
+			placeholder: options.placeholder,
+			value: String(options.read(tab.plugin.settings)),
+			inputType: 'number',
+			validate: options.validate,
+			onValid: async (value) => {
+				const parsed = toNumberOrNull(value);
+				if (parsed !== null) {
+					options.apply(tab, parsed);
+					await tab.plugin.saveSettings();
+				}
+			},
+		});
+	};
+}
+
+const buildTemperature = numberRow({
+	nameKey: 'settingsTemperature',
+	descKey: 'settingsTemperatureDesc',
+	placeholder: '0.3',
+	read: (settings) => settings.temperature,
+	validate: numberValidator({ min: 0, max: 2 }),
+	// 采样参数随当前档案保存，顶层字段为镜像
+	apply: (tab, value) => {
+		applyToActiveProfile(tab.plugin, (profile) => {
+			profile.temperature = value;
+		});
+		tab.plugin.settings.temperature = value;
+	},
+});
+
+const buildMaxTokens = numberRow({
+	nameKey: 'settingsMaxTokens',
+	descKey: 'settingsMaxTokensDesc',
+	placeholder: '4096',
+	read: (settings) => settings.maxTokens,
+	validate: numberValidator({ min: 0, integer: true }),
+	apply: (tab, value) => {
+		applyToActiveProfile(tab.plugin, (profile) => {
+			profile.maxTokens = Math.floor(value);
+		});
+		tab.plugin.settings.maxTokens = Math.floor(value);
+	},
+});
+
+const buildTimeout = numberRow({
+	nameKey: 'settingsTimeout',
+	descKey: 'settingsTimeoutDesc',
+	placeholder: '120',
+	read: (settings) => settings.timeoutSeconds,
+	validate: numberValidator({ min: 1, integer: true }),
+	apply: (tab, value) => {
+		applyToActiveProfile(tab.plugin, (profile) => {
+			profile.timeoutSeconds = Math.floor(value);
+		});
+		tab.plugin.settings.timeoutSeconds = Math.floor(value);
+	},
+});
+
+const buildChunkCharLimit = numberRow({
+	nameKey: 'settingsChunkCharLimit',
+	descKey: 'settingsChunkCharLimitDesc',
+	placeholder: '6000',
+	read: (settings) => settings.chunkCharLimit,
+	validate: numberValidator({ min: 1000, max: 100000, integer: true }),
+	apply: (tab, value) => {
+		tab.plugin.settings.chunkCharLimit = Math.floor(value);
+	},
+});
+
+const buildHistoryLimit = numberRow({
+	nameKey: 'settingsHistoryLimit',
+	descKey: 'settingsHistoryLimitDesc',
+	placeholder: '8',
+	read: (settings) => settings.historyLimit,
+	validate: numberValidator({ min: 1, max: 50, integer: true }),
+	apply: (tab, value) => {
+		tab.plugin.settings.historyLimit = Math.floor(value);
+	},
+});
+
 function buildUiLanguage(setting: Setting, tab: AiSummarySettingTab): void {
 	setting.setName(t('settingsUiLanguage')).setDesc(t('settingsUiLanguageDesc'));
 	setting.addDropdown((dropdown) => {
 		for (const option of LOCALE_OPTIONS) {
 			dropdown.addOption(option.value, option.label);
 		}
-		dropdown.setValue(tab.plugin.settings.uiLanguage).onChange(async (value) => {
-			tab.plugin.settings.uiLanguage = value === 'en' ? 'en' : 'zh';
-			setLocale(tab.plugin.settings.uiLanguage);
-			await tab.plugin.saveSettings();
+		dropdown.setValue(tab.plugin.settings.uiLanguage).onChange((value) => {
+			// 保存 + 通知打开中的视图刷新静态文案（applyUiLanguage 统一处理）
+			tab.plugin.applyUiLanguage(value === 'en' ? 'en' : 'zh');
 			// 立即以新语言重绘设置页
 			tab.rerender();
 		});
@@ -192,60 +284,6 @@ function buildModel(setting: Setting, tab: AiSummarySettingTab): void {
 			void tab.fetchModelChoices();
 		}),
 	);
-}
-
-function buildTemperature(setting: Setting, tab: AiSummarySettingTab): void {
-	populateValidatedSetting(setting, {
-		name: t('settingsTemperature'),
-		desc: t('settingsTemperatureDesc'),
-		placeholder: '0.3',
-		value: String(tab.plugin.settings.temperature),
-		inputType: 'number',
-		validate: numberValidator({ min: 0, max: 2 }),
-		onValid: async (value) => {
-			const parsed = toNumberOrNull(value);
-			if (parsed !== null) {
-				tab.plugin.settings.temperature = parsed;
-				await tab.plugin.saveSettings();
-			}
-		},
-	});
-}
-
-function buildMaxTokens(setting: Setting, tab: AiSummarySettingTab): void {
-	populateValidatedSetting(setting, {
-		name: t('settingsMaxTokens'),
-		desc: t('settingsMaxTokensDesc'),
-		placeholder: '4096',
-		value: String(tab.plugin.settings.maxTokens),
-		inputType: 'number',
-		validate: numberValidator({ min: 0, integer: true }),
-		onValid: async (value) => {
-			const parsed = toNumberOrNull(value);
-			if (parsed !== null) {
-				tab.plugin.settings.maxTokens = Math.floor(parsed);
-				await tab.plugin.saveSettings();
-			}
-		},
-	});
-}
-
-function buildTimeout(setting: Setting, tab: AiSummarySettingTab): void {
-	populateValidatedSetting(setting, {
-		name: t('settingsTimeout'),
-		desc: t('settingsTimeoutDesc'),
-		placeholder: '120',
-		value: String(tab.plugin.settings.timeoutSeconds),
-		inputType: 'number',
-		validate: numberValidator({ min: 1, integer: true }),
-		onValid: async (value) => {
-			const parsed = toNumberOrNull(value);
-			if (parsed !== null) {
-				tab.plugin.settings.timeoutSeconds = Math.floor(parsed);
-				await tab.plugin.saveSettings();
-			}
-		},
-	});
 }
 
 function buildStreamOutput(setting: Setting, tab: AiSummarySettingTab): void {
@@ -436,6 +474,7 @@ const SETTING_SECTIONS: { headingKey: keyof Messages; rows: { nameKey: keyof Mes
 					},
 				),
 			},
+			{ nameKey: 'settingsChunkCharLimit', descKey: 'settingsChunkCharLimitDesc', build: buildChunkCharLimit },
 		],
 	},
 	{
@@ -531,6 +570,7 @@ const SETTING_SECTIONS: { headingKey: keyof Messages; rows: { nameKey: keyof Mes
 					},
 				),
 			},
+			{ nameKey: 'settingsHistoryLimit', descKey: 'settingsHistoryLimitDesc', build: buildHistoryLimit },
 		],
 	},
 	{

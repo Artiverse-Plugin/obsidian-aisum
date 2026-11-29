@@ -9,10 +9,10 @@ Paste a Bilibili video link or BV id and the plugin automatically fetches video 
 ## Features
 
 - Ribbon icon and "Open AI summary view" command; dedicated `ItemView` page (view type: `ai-summary-view`)
-- Input support: full video URLs (with query params), `b23.tv` short links, plain BV ids
+- Input support: full video URLs (with query params), `b23.tv` short links, plain BV ids, `av` ids
 - Manual transcript fallback: switch to "Manual transcript" mode and paste a transcript to produce the same structured summary note (works for subtitle-less videos, podcasts and lectures)
 - Edit-transcript re-summarize: one click moves the fetched subtitles into manual mode so you can trim intros/outros/ad segments and re-summarize (keeps the original video attribution and can update the same note)
-- Multiple API profiles: maintain several "URL + key + model" sets and switch in the settings (keys stored locally only)
+- Multiple API profiles: maintain several "URL + key + model + sampling params" sets and switch in the settings (keys stored locally only)
 - Multiple prompt presets: maintain several prompt templates and switch in the settings; template edits only apply to the active preset
 - Model list fetching: fetch available model IDs from the provider (`/models`) in one click; pick from a dropdown with manual input as fallback
 - Batch summarization: paste multiple links at once; they are processed sequentially or with adjustable concurrency (1-3), a queue panel shows per-item status, failed items can retry individually or all at once, and you can cancel anytime. Notes saved during a batch are not opened automatically, avoiding a flood of tabs
@@ -34,11 +34,11 @@ Paste a Bilibili video link or BV id and the plugin automatically fetches video 
 - Optional cover image embedded under the note title
 - Custom note tags (empty = defaults based on the interface language); an English default prompt template is used when the interface language is English
 - Existing-summary detection: finds previous summaries for the same video vault-wide by BV id (not limited to the output folder); update the latest note — the original created time and old tags are preserved, and the overwrite semantics are stated in the dialog; "apply to all" during batch runs
-- Quick-entry command: "Re-summarize the current note" (available when the active note's frontmatter has a BV id)
+- Quick-entry command: "Re-summarize the current note" (available for notes with a BV id, or manual notes with a "Raw transcript" appendix)
 - Safe file names (illegal character replacement, length limits, path-traversal protection); output folders created automatically
 - File conflict strategy: append timestamp / overwrite / ask
 - "Test API connection" one-click configuration check
-- Interface language switchable (中文 / English); external settings changes (e.g. Obsidian Sync) are re-read automatically
+- Interface language switchable (中文 / English) with instant refresh of open summary views; external settings changes (e.g. Obsidian Sync) are re-read automatically
 - Quick entries: "Summarize Bilibili link from clipboard" command, and the `obsidian://bilibili-aisum?input=<link or BV id>` protocol URL (works with browser bookmarklets)
 - Clear errors on failure (no subtitles, login-required cookie, risk control, API changes, etc.) — it never fabricates content; transient network errors / rate limits / server faults are retried automatically
 
@@ -62,13 +62,14 @@ The settings tab contains the following options (stored in local `data.json`, wh
 | Option | Default | Description |
 |---|---|---|
 | Interface language | `中文` (Chinese) | Wording of the settings and summary views; command names take full effect after restarting Obsidian |
-| API profile | `Default` | Maintain several "URL + key + model" sets for quick switching; edits to the fields below only affect the active profile |
+| API profile | `Default` | Maintain several "URL + key + model + sampling params" sets for quick switching; edits to the related fields only affect the active profile |
 | API base URL | `https://api.openai.com/v1` | Address of an OpenAI-compatible endpoint |
 | API key | empty | Masked in the UI; stored locally only |
 | Model | `gpt-4o-mini` | Must match the model ID provided by your provider |
 | Temperature | `0.3` | Sampling temperature, 0-2 |
 | Max tokens | `4096` | Max tokens per reply; 0 means no limit |
 | Timeout (seconds) | `120` | Per-request AI timeout |
+| Segment char limit | `6000` | Max characters per chunk when splitting long subtitles by line boundaries (1000-100000) |
 | Summary prompt template | built-in | Supports the `{{title}}`, `{{author}}`, `{{language}}`, `{{subtitle}}`, `{{url}}`, `{{bvid}}`, `{{duration}}`, `{{pubdate}}` placeholders |
 | Prompt presets | `Default` | Switch between multiple prompt templates; template edits only apply to the active preset |
 | Summary language | `中文` (Chinese) | Language for the generated summary |
@@ -82,6 +83,7 @@ The settings tab contains the following options (stored in local `data.json`, wh
 | Open note after save | on | Open the saved note in a new tab; always skipped during batch runs |
 | File conflict strategy | append timestamp | Overwrite / append timestamp / ask |
 | Batch concurrency | 1 | How many videos to process at once during batch summarization (1-3, sequential by default) |
+| History entries | 8 | Number of recent summaries shown in the history panel (1-50) |
 | Bilibili cookie | empty | Optional; for login-only content such as AI subtitles, with a one-click validity test |
 | Streaming output | on | Show the summary as it is generated |
 | Danmaku-assisted summary | off | Provide sampled danmaku to the model as supplementary material (experimental) |

@@ -10,6 +10,7 @@ const TRANSCRIPT_MODES: readonly TranscriptSaveMode[] = ['off', 'appendix', 'fil
  * - v1 → v3：新增字段由默认值兜底
  * - v3 → v4：API 配置迁入 Provider 档案（providers/activeProvider）
  * - v4 → v5：提示词迁入预设（promptPresets/activePromptPreset），新增批量并发度
+ * - v5 → v6：采样参数（temperature/maxTokens/timeoutSeconds）迁入档案并镜像
  * - 数值字段规范化，修复旧版本可能保存的非法值
  */
 export function migrateSettings(stored: Record<string, unknown>, fromVersion: number): AiSummarySettings {
@@ -28,6 +29,14 @@ export function migrateSettings(stored: Record<string, unknown>, fromVersion: nu
 	if (!Number.isInteger(settings.batchConcurrency) || settings.batchConcurrency < 1 || settings.batchConcurrency > 3) {
 		settings.batchConcurrency = DEFAULT_SETTINGS.batchConcurrency;
 	}
+	// 分段字符上限钳制到 1000-100000
+	if (!Number.isInteger(settings.chunkCharLimit) || settings.chunkCharLimit < 1000 || settings.chunkCharLimit > 100000) {
+		settings.chunkCharLimit = DEFAULT_SETTINGS.chunkCharLimit;
+	}
+	// 历史条目数钳制到 1-50
+	if (!Number.isInteger(settings.historyLimit) || settings.historyLimit < 1 || settings.historyLimit > 50) {
+		settings.historyLimit = DEFAULT_SETTINGS.historyLimit;
+	}
 	if (settings.uiLanguage !== 'en') settings.uiLanguage = 'zh';
 	// 字幕保存方式规范化：未知值回退为默认
 	if (!TRANSCRIPT_MODES.includes(settings.transcriptSaveMode)) {
@@ -41,35 +50,35 @@ export function migrateSettings(stored: Record<string, unknown>, fromVersion: nu
 /** Provider 档案不变量：至少一个档案、activeProvider 指向存在的档案；旧配置迁移为首个档案 */
 function migrateProviders(settings: AiSummarySettings): void {
 	const fallbackName = getLocale() === 'en' ? 'Default' : '默认';
-	if (!Array.isArray(settings.providers) || settings.providers.length === 0) {
-		const profile: ProviderProfile = {
-			name: fallbackName,
-			baseUrl: settings.apiBaseUrl,
-			apiKey: settings.apiKey,
-			model: settings.model,
-		};
-		settings.providers = [profile];
-		settings.activeProvider = profile.name;
-		return;
-	}
+	if (!Array.isArray(settings.providers)) settings.providers = [];
 	settings.providers = settings.providers.filter(
 		(profile): profile is ProviderProfile =>
 			!!profile && typeof profile === 'object' && typeof profile.name === 'string' && profile.name.trim() !== '',
 	);
 	if (settings.providers.length === 0) {
-		const profile: ProviderProfile = {
-			name: fallbackName,
-			baseUrl: settings.apiBaseUrl,
-			apiKey: settings.apiKey,
-			model: settings.model,
-		};
-		settings.providers = [profile];
-		settings.activeProvider = profile.name;
-		return;
+		settings.providers = [
+			{
+				name: fallbackName,
+				baseUrl: settings.apiBaseUrl,
+				apiKey: settings.apiKey,
+				model: settings.model,
+				temperature: settings.temperature,
+				maxTokens: settings.maxTokens,
+				timeoutSeconds: settings.timeoutSeconds,
+			},
+		];
 	}
 	if (!settings.providers.some((profile) => profile.name === settings.activeProvider)) {
 		const first = settings.providers[0];
 		settings.activeProvider = first?.name ?? fallbackName;
+	}
+	// 回填 v5 及更早档案缺失的采样参数（取当时全局值），并规范化非法值
+	for (const profile of settings.providers) {
+		if (!Number.isFinite(profile.temperature)) profile.temperature = settings.temperature;
+		if (!Number.isInteger(profile.maxTokens) || profile.maxTokens < 0) profile.maxTokens = settings.maxTokens;
+		if (!Number.isInteger(profile.timeoutSeconds) || profile.timeoutSeconds < 1) {
+			profile.timeoutSeconds = settings.timeoutSeconds;
+		}
 	}
 }
 

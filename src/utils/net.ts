@@ -58,9 +58,19 @@ export async function withCancellation<T>(promise: Promise<T>, signal?: AbortSig
 	}
 }
 
+/** 错误可携带的建议重试延迟（毫秒），如 429 的 Retry-After；withRetry 取其与指数退避值的较大者 */
+export function suggestedRetryDelay(error: unknown): number | undefined {
+	if (error instanceof Error) {
+		const value = (error as { retryAfterMs?: unknown }).retryAfterMs;
+		if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value;
+	}
+	return undefined;
+}
+
 /**
  * 指数退避重试：shouldRetry(error) 为 true 且未达次数上限时，
- * 延时 base * 2^(n-1) + 随机抖动 后重试，避免并发重试踩踏。
+ * 延时 base * 2^(n-1) + 随机抖动 后重试，避免并发重试踩踏；
+ * 错误携带建议延迟（retryAfterMs）时取其与退避值的较大者。
  */
 export async function withRetry<T>(
 	task: () => Promise<T>,
@@ -78,7 +88,9 @@ export async function withRetry<T>(
 		} catch (error) {
 			lastError = error;
 			if (attempt >= maxAttempts || !options.shouldRetry(error)) throw error;
-			await sleep(Math.round(options.baseDelayMs * 2 ** (attempt - 1) + Math.random() * 250));
+			const backoff = Math.round(options.baseDelayMs * 2 ** (attempt - 1) + Math.random() * 250);
+			const suggested = suggestedRetryDelay(error);
+			await sleep(suggested !== undefined ? Math.max(backoff, suggested) : backoff);
 		}
 	}
 	// maxAttempts 已钳制为 ≥1，循环内必然 return 或 throw，此行仅为类型完备

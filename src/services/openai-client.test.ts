@@ -8,6 +8,7 @@ import {
 	fetchModels,
 	getConfigError,
 	parseModelsResponse,
+	parseRetryAfterHeader,
 	streamChatCompletion,
 } from './openai-client';
 import type { ChatMessage, ChatParams } from './openai-client';
@@ -214,6 +215,22 @@ describe('streamChatCompletion', () => {
 		stubFetch(async () => failingStreamResponse('data: {"choices":[{"delta":{"content":"部分"}}]}\n\n'));
 		await expect(streamChatCompletion(streamParams, messages, () => undefined)).rejects.toThrow();
 		expect(requestUrlMock).not.toHaveBeenCalled();
+	});
+});
+
+describe('parseRetryAfterHeader', () => {
+	const now = 1700000000000;
+	it('秒数形式转换为毫秒', () => {
+		expect(parseRetryAfterHeader('2', now)).toBe(2000);
+		expect(parseRetryAfterHeader(' 0 ', now)).toBe(0);
+	});
+	it('HTTP 日期形式取与当前时间的差值，过期为 0', () => {
+		expect(parseRetryAfterHeader(new Date(now + 5000).toUTCString(), now)).toBe(5000);
+		expect(parseRetryAfterHeader(new Date(now - 5000).toUTCString(), now)).toBe(0);
+	});
+	it('无效值返回 undefined', () => {
+		expect(parseRetryAfterHeader(null, now)).toBeUndefined();
+		expect(parseRetryAfterHeader('abc', now)).toBeUndefined();
 	});
 });
 

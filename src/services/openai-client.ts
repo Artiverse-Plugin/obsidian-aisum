@@ -34,11 +34,14 @@ export class LlmError extends Error {
 	readonly retryable: boolean;
 	/** 是否为传输层网络错误（CORS、断网、超时）；区别于 HTTP 状态错误，用于流式回退判断 */
 	readonly network: boolean;
+	/** 服务商建议的重试延迟（毫秒，来自 429 Retry-After）；withRetry 取其与指数退避值的较大者 */
+	readonly retryAfterMs?: number;
 
-	constructor(message: string, retryable = false, network = false) {
+	constructor(message: string, retryable = false, network = false, retryAfterMs?: number) {
 		super(message);
 		this.retryable = retryable;
 		this.network = network;
+		this.retryAfterMs = retryAfterMs;
 	}
 }
 
@@ -135,12 +138,35 @@ function mapHttpStatus(status: number, serverMessage: string): string {
 	}
 }
 
+/** 解析 Retry-After 响应头（秒数或 HTTP 日期）为毫秒；无法解析返回 undefined（导出供单元测试） */
+export function parseRetryAfterHeader(value: string | null | undefined, now = Date.now()): number | undefined {
+	const trimmed = value?.trim();
+	if (!trimmed) return undefined;
+	const seconds = Number(trimmed);
+	if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000;
+	const timestamp = Date.parse(trimmed);
+	if (!Number.isNaN(timestamp)) return Math.max(0, timestamp - now);
+	return undefined;
+}
+
+/** 大小写不敏感地读取请求响应头（requestUrl 返回的 headers 键大小写因服务商而异） */
+function getHeader(headers: Record<string, string> | undefined, name: string): string | undefined {
+	if (!headers) return undefined;
+	const direct = headers[name];
+	if (direct !== undefined) return direct;
+	const lower = name.toLowerCase();
+	for (const [key, headerValue] of Object.entries(headers)) {
+		if (key.toLowerCase() === lower) return headerValue;
+	}
+	return undefined;
+}
+
 /** 发送请求并返回原始响应；网络层失败标记为可重试的传输层错误，用户取消原样上抛 */
 async function sendRequest(
 	params: ChatParams,
 	messages: ChatMessage[],
 	signal?: AbortSignal,
-): Promise<{ status: number; text: string }> {
+): Promise<{ status: number; text: string; headers: Record<string, string> }> {
 	const url = `${normalizeBaseUrl(params.baseUrl)}/chat/completions`;
 	const body: Record<string, unknown> = {
 		model: params.model.trim(),
@@ -165,7 +191,7 @@ async function sendRequest(
 			withTimeout(request, params.timeoutSeconds, t('errTimeout', { seconds: params.timeoutSeconds })),
 			signal,
 		);
-		return { status: response.status, text: response.text };
+		return { status: response.status, text: response.text, headers: response.headers };
 	} catch (error) {
 		if (error instanceof CancelledError) throw error;
 		throw new LlmError(`${t('errLlmNetwork')}${t('messageSuffix')}${describeError(error)}`, true, true);
@@ -185,9 +211,16 @@ export async function chatCompletion(
 			if (response.status < 200 || response.status >= 300) {
 				const json = safeParseJson(response.text);
 				const serverMessage = json === null ? '' : extractServerError(json, '');
+				// 429 时尊重服务商的 Retry-After 建议（与指数退避取较大者）
+				const retryAfterMs =
+					response.status === 429
+						? parseRetryAfterHeader(getHeader(response.headers, 'Retry-After'))
+						: undefined;
 				throw new LlmError(
 					mapHttpStatus(response.status, serverMessage),
 					response.status === 429 || response.status >= 500,
+					false,
+					retryAfterMs,
 				);
 			}
 			return response;
@@ -309,9 +342,13 @@ export async function streamChatCompletion(
 					// 部分服务商不认识 stream_options：去掉该参数后重试
 					const unsupportedStreamOptions = response.status === 400 && serverMessage.includes('stream_options');
 					if (unsupportedStreamOptions) allowStreamOptions = false;
+					const retryAfterMs =
+						response.status === 429 ? parseRetryAfterHeader(response.headers.get('Retry-After')) : undefined;
 					throw new LlmError(
 						mapHttpStatus(response.status, serverMessage),
 						unsupportedStreamOptions || response.status === 429 || response.status >= 500,
+						false,
+						retryAfterMs,
 					);
 				}
 

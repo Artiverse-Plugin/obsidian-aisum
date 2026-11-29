@@ -187,6 +187,39 @@ function buildTranscriptAppendix(transcript: string): string {
 	return lines.join('\n');
 }
 
+/**
+ * 从笔记正文中提取「原始字幕」附录的转写文本（对应 buildTranscriptAppendix 的折叠标注格式）。
+ * 通过引用标注与代码围栏标记定位，不依赖界面语言的标题文案；
+ * 围栏长度以实际开栏为准（正文含 ``` 行时构建器会使用更长围栏）。导出供单元测试。
+ */
+export function extractTranscriptAppendix(content: string): string | null {
+	const lines = content.split('\n');
+	const calloutPattern = /^>\s*\[!quote\]-\s/;
+	const start = lines.findIndex((line) => calloutPattern.test(line));
+	if (start < 0) return null;
+	let openFence: string | null = null;
+	let fenceIndex = -1;
+	for (let i = start + 1; i < lines.length; i++) {
+		const match = /^>\s*(`{3,})\s*$/.exec(lines[i] ?? '');
+		if (match?.[1]) {
+			openFence = match[1];
+			fenceIndex = i;
+			break;
+		}
+	}
+	if (!openFence || fenceIndex < 0) return null;
+	const closePattern = new RegExp(`^>\\s*${openFence}\\s*$`);
+	const collected: string[] = [];
+	for (let i = fenceIndex + 1; i < lines.length; i++) {
+		const line = lines[i] ?? '';
+		if (closePattern.test(line)) {
+			return collected.length > 0 ? collected.join('\n') : null;
+		}
+		collected.push(line.replace(/^>\s?/, ''));
+	}
+	return collected.length > 0 ? collected.join('\n') : null;
+}
+
 /** 同视频总结文件的时间戳变体后缀（不含 base 后的连字符）：YYYYMMDD-HHmmss(-序号) */
 const SUMMARY_SUFFIX_PATTERN = /^([0-9]{8}-[0-9]{6}(-\d+)?)$/;
 

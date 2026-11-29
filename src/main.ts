@@ -1,7 +1,9 @@
-import { Notice, Plugin, type WorkspaceLeaf } from 'obsidian';
+import { Notice, Plugin, TFile, type WorkspaceLeaf } from 'obsidian';
 import { setLocale, t } from './i18n';
+import type { Locale } from './i18n/locale';
 import { AiSummarySettingTab } from './settings';
 import { migrateSettings } from './settings/migrate';
+import { extractTranscriptAppendix } from './services/markdown';
 import { SummaryView } from './views/SummaryView';
 import { DEFAULT_SETTINGS, VIEW_TYPE_AI_SUMMARY } from './types';
 import type { AiSummarySettings } from './types';
@@ -10,13 +12,15 @@ import type { AiSummarySettings } from './types';
 const SETTINGS_SAVE_DEBOUNCE_MS = 500;
 
 /** 当前设置数据版本；数据结构不兼容变更时递增并在 migrateSettings 中补充迁移逻辑 */
-const SETTINGS_DATA_VERSION = 5;
+const SETTINGS_DATA_VERSION = 6;
 
 export default class AiSummaryPlugin extends Plugin {
 	settings: AiSummarySettings = { ...DEFAULT_SETTINGS };
 	private saveTimer: number | null = null;
 	/** 设置页实例引用：外部设置变更时同步重渲染 */
 	private settingsTab?: AiSummarySettingTab;
+	/** 语言切换监听：总结视图注册重建回调，切换后即时刷新静态文案 */
+	private localeChangeListeners = new Set<() => void>();
 
 	async onload() {
 		await this.loadSettings();
@@ -54,7 +58,7 @@ export default class AiSummaryPlugin extends Plugin {
 			},
 		});
 
-		// 重新总结当前笔记：仅当活动笔记的 frontmatter 含 bvid 时可用
+		// 重新总结当前笔记：含 BV 号的笔记按链接重跑；手动笔记从「原始字幕」附录提取转写重跑
 		this.addCommand({
 			id: 'resummarize-active-note',
 			name: t('cmdResummarizeNote'),
@@ -63,11 +67,20 @@ export default class AiSummaryPlugin extends Plugin {
 				if (!activeFile) return false;
 				const frontmatter = this.app.metadataCache.getFileCache(activeFile)?.frontmatter;
 				const bvid = typeof frontmatter?.bvid === 'string' ? frontmatter.bvid : '';
-				if (!bvid) return false;
-				if (!checking) {
-					void this.openSummaryWithInput(bvid);
+				if (bvid) {
+					if (!checking) {
+						void this.openSummaryWithInput(bvid);
+					}
+					return true;
 				}
-				return true;
+				// 无 BV 号的手动笔记：资格判定走 metadataCache（同步），附录提取在执行时进行
+				if (frontmatter?.source === 'manual') {
+					if (!checking) {
+						void this.resummarizeFromNote(activeFile);
+					}
+					return true;
+				}
+				return false;
 			},
 		});
 
@@ -120,6 +133,49 @@ export default class AiSummaryPlugin extends Plugin {
 		// 设置页打开中（DOM 已挂载）时同步重渲染，避免基于旧值编辑覆盖同步结果
 		if (this.settingsTab?.containerEl.isConnected) {
 			this.settingsTab.rerender();
+		}
+		this.notifyLocaleChange();
+	}
+
+	/** 应用界面语言并通知打开中的视图刷新静态文案 */
+	applyUiLanguage(locale: Locale): void {
+		this.settings.uiLanguage = locale;
+		setLocale(locale);
+		void this.saveSettings();
+		this.notifyLocaleChange();
+	}
+
+	/** 语言切换监听注册；返回注销函数 */
+	onLocaleChange(listener: () => void): () => void {
+		this.localeChangeListeners.add(listener);
+		return () => {
+			this.localeChangeListeners.delete(listener);
+		};
+	}
+
+	private notifyLocaleChange(): void {
+		for (const listener of [...this.localeChangeListeners]) listener();
+	}
+
+	/** 从手动笔记的「原始字幕」附录提取转写，预填手动模式并立即重新总结 */
+	private async resummarizeFromNote(file: TFile): Promise<void> {
+		const frontmatter = this.app.metadataCache.getFileCache(file)?.frontmatter;
+		const content = await this.app.vault.cachedRead(file);
+		const transcript = extractTranscriptAppendix(content);
+		if (!transcript) {
+			new Notice(t('errNoTranscriptAppendix'));
+			return;
+		}
+		await this.activateSummaryView();
+		const view = this.app.workspace.getLeavesOfType(VIEW_TYPE_AI_SUMMARY)[0]?.view;
+		if (view instanceof SummaryView) {
+			view.runWithManualTranscript(transcript, {
+				title:
+					typeof frontmatter?.title === 'string' && frontmatter.title.trim()
+						? frontmatter.title
+						: file.basename,
+				url: typeof frontmatter?.url === 'string' ? frontmatter.url : '',
+			});
 		}
 	}
 

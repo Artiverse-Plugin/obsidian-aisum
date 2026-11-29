@@ -14,8 +14,7 @@ export function resolvePromptTemplate(settings: AiSummarySettings): string {
 	return getLocale() === 'en' ? DEFAULT_PROMPT_TEMPLATE_EN : DEFAULT_SETTINGS.promptTemplate;
 }
 
-/** 长字幕分段的单块字符上限（中文约对应数千 token，适配常见 32k 上下文模型） */
-const CHUNK_CHAR_LIMIT = 6000;
+/** 分段字符上限常量已移至 DEFAULT_SETTINGS.chunkCharLimit（可由用户按模型上下文调整） */
 
 /** 分段提炼的并发请求数：加速长字幕总结，同时避免触发服务商限流 */
 const DISTILL_CONCURRENCY = 3;
@@ -58,8 +57,8 @@ export interface SummarizeOptions {
 	chapters?: VideoChapter[];
 }
 
-/** 按行边界将字幕文本切分为不超过 limit 字符的块 */
-export function splitTranscript(text: string, limit = CHUNK_CHAR_LIMIT): string[] {
+/** 按行边界将字幕文本切分为不超过 limit 字符的块（导出供单元测试） */
+export function splitTranscript(text: string, limit = 6000): string[] {
 	const lines = text.split('\n');
 	const chunks: string[] = [];
 	let current: string[] = [];
@@ -77,6 +76,64 @@ export function splitTranscript(text: string, limit = CHUNK_CHAR_LIMIT): string[
 	return chunks;
 }
 
+/** 分段字符上限常量已移至 DEFAULT_SETTINGS.chunkCharLimit（可由用户按模型上下文调整） */
+
+/** 分段提炼错误的处置：取消与认证/配置类（不可重试）中止任务；瞬态错误记入失败集补试（导出供单元测试） */
+export function classifyChunkError(error: unknown): 'fatal' | 'retry' {
+	if (error instanceof CancelledError) return 'fatal';
+	if (error instanceof LlmError && !error.retryable) return 'fatal';
+	return 'retry';
+}
+
+/**
+ * 受限并发分片执行器：瞬态失败记入失败集并整批补试一轮，fatal 错误（含取消）上抛；
+ * 首轮按完成数回调进度，补试轮不推进进度。导出供单元测试。
+ */
+export async function runChunkPool(options: {
+	indexes: number[];
+	run: (index: number) => Promise<void>;
+	concurrency: number;
+	signal?: AbortSignal;
+	onProgress?: (completed: number) => void;
+}): Promise<Set<number>> {
+	const failed = new Set<number>();
+
+	const runPool = async (list: number[], reportProgress: boolean): Promise<void> => {
+		let next = 0;
+		let completed = 0;
+		const worker = async (): Promise<void> => {
+			for (;;) {
+				throwIfCancelled(options.signal);
+				const index = list[next];
+				next++;
+				if (index === undefined) return;
+				try {
+					await options.run(index);
+				} catch (error) {
+					if (classifyChunkError(error) === 'fatal') throw error;
+					failed.add(index);
+				}
+				if (reportProgress) {
+					completed++;
+					options.onProgress?.(completed);
+				}
+			}
+		};
+		await Promise.all(
+			Array.from({ length: Math.max(1, Math.min(options.concurrency, list.length)) }, () => worker()),
+		);
+	};
+
+	await runPool(options.indexes, true);
+	if (failed.size > 0) {
+		// chatCompletion 内部已有 3 次退避重试，此处只针对失败块再补试一轮
+		const retryList = [...failed];
+		failed.clear();
+		await runPool(retryList, false);
+	}
+	return failed;
+}
+
 /**
  * 逐块提炼字幕要点：受限并发执行，保持分块顺序；同时汇总各块用量。
  * 瞬态失败（网络/限流/5xx）的块自动补试一轮，仍失败则跳过并计入 failedCount，
@@ -92,62 +149,32 @@ async function distillChunks(
 ): Promise<{ partials: string[]; failedCount: number; usage: TokenUsage | null }> {
 	const total = chunks.length;
 	const partials: string[] = new Array<string>(total).fill('');
-	const failed = new Set<number>();
 	let usage: TokenUsage | null = null;
-	let completed = 0;
 
-	const distillOne = async (index: number): Promise<void> => {
-		const chunk = chunks[index];
-		if (!chunk) return;
-		const user = t('llmDistillUserTemplate', {
-			title: meta.title,
-			index: index + 1,
-			total,
-			language,
-			chunk,
-		});
-		const result = await chatCompletion(
-			params,
-			[{ role: 'system', content: t('llmSystemDistill') }, { role: 'user', content: user }],
-			signal,
-		);
-		partials[index] = result.content;
-		usage = addUsage(usage, result.usage);
-	};
-
-	/** 受限并发处理一批索引；reportProgress 为 false 时（补试轮）不再推进进度计数 */
-	const runPool = async (list: number[], reportProgress: boolean): Promise<void> => {
-		let next = 0;
-		const worker = async (): Promise<void> => {
-			for (;;) {
-				throwIfCancelled(signal);
-				const index = list[next];
-				next++;
-				if (index === undefined) return;
-				try {
-					await distillOne(index);
-				} catch (error) {
-					if (error instanceof CancelledError) throw error;
-					// 认证/配置类错误重试无意义：直接中止任务；瞬态错误记入失败集
-					if (error instanceof LlmError && !error.retryable) throw error;
-					failed.add(index);
-				}
-				if (reportProgress) {
-					completed++;
-					onProgress?.({ current: completed, total });
-				}
-			}
-		};
-		await Promise.all(Array.from({ length: Math.min(DISTILL_CONCURRENCY, list.length) }, () => worker()));
-	};
-
-	await runPool(chunks.map((_, index) => index), true);
-	// 失败块补试一轮（chatCompletion 内部已有 3 次退避重试，此处只针对失败块再试）
-	if (failed.size > 0) {
-		const retryList = [...failed];
-		failed.clear();
-		await runPool(retryList, false);
-	}
+	const failed = await runChunkPool({
+		indexes: chunks.map((_, index) => index),
+		concurrency: DISTILL_CONCURRENCY,
+		signal,
+		run: async (index) => {
+			const chunk = chunks[index];
+			if (!chunk) return;
+			const user = t('llmDistillUserTemplate', {
+				title: meta.title,
+				index: index + 1,
+				total,
+				language,
+				chunk,
+			});
+			const result = await chatCompletion(
+				params,
+				[{ role: 'system', content: t('llmSystemDistill') }, { role: 'user', content: user }],
+				signal,
+			);
+			partials[index] = result.content;
+			usage = addUsage(usage, result.usage);
+		},
+		onProgress: (completed) => onProgress?.({ current: completed, total }),
+	});
 	return { partials, failedCount: failed.size, usage };
 }
 
@@ -190,7 +217,7 @@ export async function summarizeVideo(
 				.join('\n')}`
 		: '';
 
-	const chunks = splitTranscript(trimmed);
+	const chunks = splitTranscript(trimmed, Math.max(1, Math.floor(settings.chunkCharLimit)));
 	if (chunks.length <= 1) {
 		onProgress?.({ current: 1, total: 1 });
 		const user = renderTemplate(resolvePromptTemplate(settings), {

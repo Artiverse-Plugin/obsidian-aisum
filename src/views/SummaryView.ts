@@ -63,9 +63,6 @@ function statusLabel(stage: Exclude<SummaryStage, 'idle'>): string {
 /** 流式预览的刷新间隔（毫秒）：避免每个增量都触发 DOM 更新 */
 const STREAM_RENDER_INTERVAL_MS = 200;
 
-/** 历史面板条目上限 */
-const HISTORY_LIMIT = 8;
-
 /** “AI 总结”独立页面视图：负责流程编排与状态呈现，DOM 结构与卡片由组件承担 */
 export class SummaryView extends ItemView {
 	private readonly plugin: AiSummaryPlugin;
@@ -84,6 +81,10 @@ export class SummaryView extends ItemView {
 	private chapters: VideoChapter[] = [];
 	/** 「编辑字幕」转入手动模式时的来源视频元数据；用户重新编辑转写文本后清空 */
 	private manualSourceMeta: VideoMeta | null = null;
+	/** 语言切换注销句柄（视图关闭时注销） */
+	private unregisterLocaleChange?: () => void;
+	/** 并发批量中串行化「已有总结」询问：前一次弹窗关闭后才弹出下一次，避免弹窗叠加 */
+	private existingSummaryAsk: Promise<void> = Promise.resolve();
 	/** 当前批量的队列状态（批量进行与结束后展示，可重试失败项） */
 	private queueItems: QueueItem[] = [];
 	/** 「应用到全部」策略：批量中首次选择后不再询问；新任务开始时重置 */
@@ -121,9 +122,12 @@ export class SummaryView extends ItemView {
 	async onOpen(): Promise<void> {
 		this.render();
 		void this.refreshHistory();
+		// 语言切换后重建静态文案并恢复结果展示；视图关闭时注销监听
+		this.unregisterLocaleChange = this.plugin.onLocaleChange(() => this.refreshLocale());
 	}
 
 	async onClose(): Promise<void> {
+		this.unregisterLocaleChange?.();
 		this.contentEl.empty();
 	}
 
@@ -164,6 +168,23 @@ export class SummaryView extends ItemView {
 			(bvids) => void this.retryAllFailed(bvids),
 		);
 		this.setStatus('idle');
+	}
+
+	/** 语言切换后重建静态文案并恢复当前状态展示（结果/元数据卡片/队列/历史） */
+	private refreshLocale(): void {
+		this.render();
+		if (this.running) {
+			this.setBusy(true);
+		} else if (this.lastResult) {
+			this.setStatus('success', t('statusDoneFull'));
+			this.metaCard.render(this.lastResult.meta, this.lastResult.subtitle, this.tracks, this.pages, this.activePageCid);
+			this.dom.saveButtonEl.disabled = false;
+			this.dom.ankiButtonEl.disabled = false;
+			this.dom.editTranscriptButtonEl.disabled = false;
+			void this.renderPreview();
+		}
+		this.queuePanel.render(this.queueItems);
+		void this.refreshHistory();
 	}
 
 	private setStatus(stage: SummaryStage, detail?: string): void {
@@ -602,6 +623,29 @@ export class SummaryView extends ItemView {
 	}
 
 	/**
+	 * 串行化包装的「已有总结」询问：并发批量中排队等待前一次弹窗关闭后再弹出；
+	 * 等待期间其他并发询问设置的「应用到全部」策略在本轮弹出前即短路。
+	 */
+	private async askExistingSummarySerialized(latestPath: string, count: number): Promise<ExistingSummaryChoice> {
+		const previous = this.existingSummaryAsk;
+		let resolveCurrent: () => void = () => undefined;
+		this.existingSummaryAsk = new Promise((resolve) => {
+			resolveCurrent = resolve;
+		});
+		await previous;
+		try {
+			if (this.existingSummaryPolicy !== null) return this.existingSummaryPolicy;
+			const answer = await askExistingSummary(this.app, latestPath, count, {
+				allowApplyAll: this.isBatchRun,
+			});
+			if (answer.applyAll) this.existingSummaryPolicy = answer.choice;
+			return answer.choice;
+		} finally {
+			resolveCurrent();
+		}
+	}
+
+	/**
 	 * 保存当前总结到 Vault（检测已有总结并按设置的冲突策略处理）；返回保存结果。
 	 * options.openNote 为 false 时不自动打开笔记（批量条目）；其余场景受「保存后打开笔记」设置控制。
 	 * options.result 供并发批量条目传入自己的结果，避免共享 lastResult 串位。
@@ -614,15 +658,7 @@ export class SummaryView extends ItemView {
 			this.setStatus('save');
 			const settings = this.plugin.settings;
 			const outcome = await saveSummaryToFile(this.app, settings, result, {
-				resolveExistingSummary: async (latestPath, count) => {
-					// 批量中已选择「应用到全部」时直接采用，不再询问
-					if (this.existingSummaryPolicy !== null) return this.existingSummaryPolicy;
-					const answer = await askExistingSummary(this.app, latestPath, count, {
-						allowApplyAll: this.isBatchRun,
-					});
-					if (answer.applyAll) this.existingSummaryPolicy = answer.choice;
-					return answer.choice;
-				},
+				resolveExistingSummary: (latestPath, count) => this.askExistingSummarySerialized(latestPath, count),
 			});
 			if (!outcome) {
 				this.setStatus('success', t('statusCancelledSave'));
@@ -654,10 +690,11 @@ export class SummaryView extends ItemView {
 		}
 	}
 
-	/** 从 vault 派生并渲染最近总结历史（跨会话可用） */
+	/** 从 vault 派生并渲染最近总结历史（跨会话可用；条目数由设置控制） */
 	private async refreshHistory(): Promise<void> {
 		try {
-			this.historyPanel.render(await getRecentSummaries(this.app, HISTORY_LIMIT));
+			const limit = Math.max(1, Math.floor(this.plugin.settings.historyLimit || 8));
+			this.historyPanel.render(await getRecentSummaries(this.app, limit));
 		} catch {
 			// 历史加载失败不影响主流程
 		}
@@ -702,6 +739,15 @@ export class SummaryView extends ItemView {
 		// 外部输入始终是视频链接 / BV 号：即使页面停在手动转写模式也先切回视频模式，避免输入被手动分支忽略
 		this.setMode('video');
 		this.dom.inputEl.value = trimmed;
+		if (!this.running) void this.run();
+	}
+
+	/** 外部入口：以手动转写模式预填转写文本并立即总结（无来源视频时保持手动归属） */
+	runWithManualTranscript(transcript: string, source?: { title?: string; url?: string }): void {
+		this.setMode('manual');
+		this.dom.transcriptEl.value = transcript;
+		this.dom.manualTitleEl.value = source?.title ?? '';
+		this.dom.manualUrlEl.value = source?.url ?? '';
 		if (!this.running) void this.run();
 	}
 

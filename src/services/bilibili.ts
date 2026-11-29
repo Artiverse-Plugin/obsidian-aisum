@@ -56,6 +56,14 @@ export function parsePageParam(input: string): number | null {
 	return page >= 1 ? page : null;
 }
 
+/** 从输入中解析 av 号（如 av170001 或 /video/av170001，大小写不敏感）；无匹配返回 null（导出供单元测试） */
+export function parseAidFromInput(input: string): number | null {
+	const match = /\bav(\d+)\b/i.exec(input);
+	if (!match) return null;
+	const aid = Number(match[1]);
+	return aid > 0 ? aid : null;
+}
+
 /**
  * GET 请求并返回 { status, text }；网络级失败自动指数退避重试。
  * requestUrl 传 throw: false 时仅网络层错误会抛出（HTTP 错误状态由调用方按业务处理）。
@@ -101,9 +109,23 @@ async function resolveB23Code(code: string, signal?: AbortSignal): Promise<strin
 	return bvid;
 }
 
+/** 通过 av 号调用 view 接口换取 BV 号（接口响应同时携带 bvid 字段） */
+async function resolveBvidByAid(aid: number, signal?: AbortSignal): Promise<string> {
+	const envelope = await getApiEnvelope(
+		`https://api.bilibili.com/x/web-interface/view?aid=${aid}`,
+		'',
+		signal,
+	);
+	const resource = toVideoMeta(envelope.data, '');
+	if (!resource) {
+		throw new BilibiliError(t('errMetaParseApi'));
+	}
+	return resource.meta.bvid;
+}
+
 /**
  * 解析用户输入为 BV 号。
- * 支持：完整视频 URL（含 query 参数）、b23.tv 短链、纯 BV 号。
+ * 支持：完整视频 URL（含 query 参数）、b23.tv 短链、纯 BV 号、av 号（av170001 或 /video/av170001）。
  */
 export async function resolveBvid(input: string, signal?: AbortSignal): Promise<string> {
 	const trimmed = input.trim();
@@ -111,6 +133,10 @@ export async function resolveBvid(input: string, signal?: AbortSignal): Promise<
 
 	const direct = parseBvidFromInput(trimmed);
 	if (direct) return direct;
+
+	// av 号先于 b23 短链检查：b23.tv/av170001 可直接走接口换取 BV 号，省去整页抓取
+	const aid = parseAidFromInput(trimmed);
+	if (aid) return resolveBvidByAid(aid, signal);
 
 	const code = parseB23Code(trimmed);
 	if (code) return resolveB23Code(code, signal);
