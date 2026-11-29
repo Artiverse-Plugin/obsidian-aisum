@@ -1,5 +1,6 @@
 import { App, Notice, PluginSettingTab, Setting } from 'obsidian';
 import { setLocale, t } from '../i18n';
+import { LOCALE_OPTIONS } from '../i18n/registry';
 import type AiSummaryPlugin from '../main';
 import { checkCookieLogin } from '../services/bilibili';
 import { resolvePromptTemplate } from '../services/llm';
@@ -40,10 +41,11 @@ export class AiSummarySettingTab extends PluginSettingTab {
 		new Setting(containerEl)
 			.setName(t('settingsUiLanguage'))
 			.setDesc(t('settingsUiLanguageDesc'))
-			.addDropdown((dropdown) =>
-				dropdown
-					.addOption('zh', t('langZh'))
-					.addOption('en', t('langEn'))
+			.addDropdown((dropdown) => {
+				for (const option of LOCALE_OPTIONS) {
+					dropdown.addOption(option.value, option.label);
+				}
+				return dropdown
 					.setValue(settings.uiLanguage)
 					.onChange(async (value) => {
 						this.plugin.settings.uiLanguage = value === 'en' ? 'en' : 'zh';
@@ -51,8 +53,8 @@ export class AiSummarySettingTab extends PluginSettingTab {
 						await this.plugin.saveSettings();
 						// 立即以新语言重绘设置页
 						this.display();
-					}),
-			);
+					});
+			});
 	}
 
 	private renderApiSection(containerEl: HTMLElement): void {

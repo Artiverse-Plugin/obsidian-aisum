@@ -208,8 +208,6 @@ export const en: Messages = {
 	settingsUiLanguage: 'Interface language',
 	settingsUiLanguageDesc:
 		'Switch the wording of the settings and summary views; command names take full effect after restarting Obsidian',
-	langZh: '中文',
-	langEn: 'English',
 	settingsApi: 'API service',
 	settingsBaseUrl: 'API base URL',
 	settingsBaseUrlDesc: 'Address of an OpenAI-compatible endpoint from any provider',

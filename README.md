@@ -164,6 +164,14 @@ npm test           # vitest 单元测试
 npm run lint       # ESLint（含 obsidianmd 规则）
 ```
 
+### 新增界面语言
+
+1. `src/i18n/locale.ts`：`Locale` 联合类型加入语言代码
+2. 复制 `src/i18n/en.ts` 为新词典文件（如 `ja.ts`）并翻译，键集必须与 `zh.ts` 完全一致
+3. `src/i18n/registry.ts`：在 `LOCALES` 与 `LOCALE_OPTIONS` 登记（label 用语言原生名称）
+
+设置页语言下拉会自动出现新选项。
+
 ### 目录结构
 
 ```

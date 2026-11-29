@@ -164,6 +164,14 @@ npm test           # vitest unit tests
 npm run lint       # ESLint (incl. obsidianmd rules)
 ```
 
+### Adding an interface language
+
+1. `src/i18n/locale.ts`: add the language code to the `Locale` union
+2. Copy `src/i18n/en.ts` to a new dictionary file (e.g. `ja.ts`) and translate it — the key set must exactly match `zh.ts`
+3. `src/i18n/registry.ts`: register the dictionary in `LOCALES` and `LOCALE_OPTIONS` (labels use the language's native name)
+
+The new language then appears automatically in the settings dropdown.
+
 ### Project layout
 
 ```

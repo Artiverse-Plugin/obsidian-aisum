@@ -196,8 +196,6 @@ export const zh = {
 	settingsGeneral: '通用',
 	settingsUiLanguage: '界面语言',
 	settingsUiLanguageDesc: '切换设置页与总结页面的文案；命令名称等需重启 Obsidian 后完全生效',
-	langZh: '中文',
-	langEn: 'English',
 	settingsApi: 'API 服务',
 	settingsBaseUrl: 'API base URL',
 	settingsBaseUrlDesc: 'OpenAI 兼容接口地址，可填写任意兼容服务商的地址',
