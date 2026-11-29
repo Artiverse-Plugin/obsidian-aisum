@@ -1,0 +1,177 @@
+# Bilibili AI Summary (Obsidian Plugin)
+
+> 🌐 中文文档：[README.md](README.md)
+
+Paste a Bilibili video link or BV id and the plugin automatically fetches video metadata and subtitles, calls your configured OpenAI-compatible API to generate a structured AI summary, and saves it as a Markdown note in your vault for knowledge-base use.
+
+> This project is based on [obsidian-sample-plugin](https://github.com/obsidianmd/obsidian-sample-plugin), built with TypeScript + esbuild.
+
+## Features
+
+- Ribbon icon and "Open AI summary view" command; dedicated `ItemView` page (view type: `ai-summary-view`)
+- Input support: full video URLs (with query params), `b23.tv` short links, plain BV ids
+- Batch summarization: paste multiple links at once; they are processed sequentially, single failures don't stop the queue, and you can cancel anytime
+- Automatic video metadata: title, author, publish date, duration, cover, etc.
+- Multi-part (multi-P) videos: when multiple parts are detected, switch parts in-page and re-summarize with one click
+- Automatic subtitles (CC / AI subtitles) joined in chronological order as `[mm:ss] content` plain text; switch tracks in-page when multiple tracks exist
+- Long-subtitle chunking: key points distilled concurrently (3-way), then merged into the final summary to stay within model context
+- Streaming output: watch the summary as it is generated (falls back to a single response automatically if the provider doesn't support streaming)
+- Danmaku-assisted summary (experimental, off by default): danmaku sampled evenly over time as supplementary viewer-reaction context
+- Session history: review summaries from the current session in-page; open saved notes or re-summarize with one click
+- Structured Markdown output: one-line summary / key points / detailed summary / chapter notes / key concepts / quotes / action items
+- Timestamps in chapter notes are automatically converted into clickable video jump links (`?t=seconds`)
+- Optional YAML frontmatter (title, source, BV id, author, publish date, duration, link, model, etc.) plus `pubdate` / `duration_seconds` numeric fields for Dataview sorting and aggregation
+- Optional cover image embedded under the note title
+- Existing-summary detection: when re-summarizing the same video, update the latest note instead of piling up duplicates
+- Safe file names (illegal character replacement, length limits, path-traversal protection); output folders created automatically
+- File conflict strategy: append timestamp / overwrite / ask
+- "Test API connection" one-click configuration check
+- Interface language switchable (中文 / English)
+- Quick entries: "Summarize Bilibili link from clipboard" command, and the `obsidian://bilibili-aisum?input=<link or BV id>` protocol URL (works with browser bookmarklets)
+- Clear errors on failure (no subtitles, login-required cookie, risk control, API changes, etc.) — it never fabricates content; transient network errors / rate limits / server faults are retried automatically
+
+## Installation
+
+### Development / manual install
+
+1. Build the artifacts: run `npm install && npm run build` in this repository
+2. Copy `main.js`, `manifest.json`, `styles.css` into your vault:
+   ```
+   <Vault>/.obsidian/plugins/bilibili-ai-summary/
+   ```
+3. Restart Obsidian and enable **Bilibili AI Summary** in **Settings → Community plugins**
+
+## Configuration
+
+The settings tab contains the following options (stored in local `data.json`, which is git-ignored):
+
+| Option | Default | Description |
+|---|---|---|
+| Interface language | `中文` (Chinese) | Wording of the settings and summary views; command names take full effect after restarting Obsidian |
+| API base URL | `https://api.openai.com/v1` | Address of an OpenAI-compatible endpoint |
+| API key | empty | Masked in the UI; stored locally only |
+| Model | `gpt-4o-mini` | Must match the model ID provided by your provider |
+| Temperature | `0.3` | Sampling temperature, 0-2 |
+| Max tokens | `4096` | Max tokens per reply; 0 means no limit |
+| Timeout (seconds) | `120` | Per-request AI timeout |
+| Summary prompt template | built-in | Supports the `{{title}}`, `{{author}}`, `{{language}}`, `{{subtitle}}`, `{{url}}`, `{{bvid}}`, `{{duration}}`, `{{pubdate}}` placeholders |
+| Summary language | `中文` (Chinese) | Language for the generated summary |
+| Subtitle language priority | `zh-CN, ai-zh, en` | Comma-separated codes matched by priority; empty = first available track |
+| Output folder | `AI总结` | Relative to the vault root, created automatically; empty = vault root |
+| Write frontmatter | on | Write video metadata at the top of the note |
+| Embed cover image | off | Embed the remote cover under the note title (loads online in reading view) |
+| Auto save | on | Save to the vault automatically when the summary is ready |
+| File conflict strategy | append timestamp | Overwrite / append timestamp / ask |
+| Bilibili cookie | empty | Optional; for login-only content such as AI subtitles, with a one-click validity test |
+| Streaming output | on | Show the summary as it is generated |
+| Danmaku-assisted summary | off | Provide sampled danmaku to the model as supplementary material (experimental) |
+
+Privacy notes:
+
+- **The API key and Bilibili cookie are stored only in your vault's local `data.json`** — never logged and never committed (data.json is git-ignored).
+- The plugin collects no telemetry.
+
+## Usage
+
+1. Fill in the API base URL, API key and model in the settings; click **Test** to verify connectivity
+2. Click the ✨ ribbon icon or run the **Open AI summary view** command; you can also run **Summarize Bilibili link from clipboard** to summarize a copied link in one step
+3. Paste a Bilibili video link (e.g. `https://www.bilibili.com/video/BV1xx411c7mD?p=1`), a `b23.tv` short link or a plain BV id; paste multiple links at once for batch summarization
+4. Click **Summarize**; the page shows: parsing input → fetching metadata → fetching subtitles → summarizing (long subtitles show segment progress). Click **Cancel** to abort anytime
+5. When finished, the page shows video metadata and a Markdown preview; multi-part videos and multiple subtitle tracks show switch bars — click to re-summarize with the new part / track
+6. With auto save on, the note is written to the vault directly (if an existing summary for the same video is found, you are asked to update it or save as a new file); otherwise click **Save to vault**
+7. The generated note opens in a new tab after saving
+
+External entry: open `obsidian://bilibili-aisum?input=<video link or BV id>` (URL-encoded) from anywhere, e.g. a browser bookmarklet:
+
+```javascript
+javascript:location.href='obsidian://bilibili-aisum?input='+encodeURIComponent(location.href)
+```
+
+### Generated note structure
+
+```markdown
+---
+title: "Video title"
+source: "bilibili"
+bvid: "BV1xx411c7mD"
+author: "Uploader"
+publish_date: "2024-01-01"
+pubdate: 2024-01-01
+duration_seconds: 754
+duration: "12:34"
+cover: "https://i0.hdslb.com/bfs/archive/xxx.jpg"
+url: "https://www.bilibili.com/video/BV1xx411c7mD/"
+created: "2026-11-28 21:00:00"
+model: "gpt-4o-mini"
+ai_generated: true
+tags:
+  - "ai-summary"
+  - "bilibili"
+  - "视频笔记"
+---
+
+# Video title
+
+(AI-generated body: one-line summary / key points / detailed summary / chapter notes / key concepts / quotes / action items)
+
+> Note: (if the subtitle was long and generated in segments, it is noted here)
+
+## Tags
+
+#ai-summary #bilibili #视频笔记
+```
+
+## External service disclosure
+
+Using this plugin makes network requests to the following services:
+
+1. **Bilibili public APIs** (`api.bilibili.com`, `www.bilibili.com`): fetch video metadata and subtitles; if a cookie is configured it is sent with those requests for login state
+2. **Your configured AI API provider**: the video title, author and subtitle text are sent there to generate the summary
+
+Other than the above, the plugin sends no data anywhere else.
+
+## Known limitations
+
+- **Subtitle dependency**: summaries are based entirely on subtitles and metadata. When a video has no CC subtitles, AI subtitles require a login cookie, or risk control kicks in, the plugin reports a clear error instead of producing low-quality content
+- **API risk**: Bilibili has no official public API; endpoints may change or trigger risk control (-412/-352) at any time. Configuring a cookie improves success rates
+- **Duration limits**: very long subtitles are distilled in segments and merged, so some detail loss is inevitable; subtitle timestamps are kept as raw data without chapter alignment
+- **Danmaku-assisted summary**: experimental; the danmaku API is an unofficial legacy endpoint. If its structure changes, the summary automatically degrades to exclude danmaku
+- **Settings search**: the settings tab does not yet adopt the Obsidian 1.13 declarative settings search API (functionality is unaffected)
+- **Mobile**: no Node/Electron-specific APIs are used; the desktop experience is well exercised — see [docs/testing-checklist.md](docs/testing-checklist.md) for the mobile verification checklist
+- Summary quality depends on the model and subtitle quality; verify key information yourself
+
+## Planned (not implemented)
+
+- Manual subtitle/transcript pasting as a fallback
+- Multiple AI provider profiles
+- Obsidian 1.13 declarative settings API adoption (pending the official typings update)
+
+## Development
+
+```bash
+npm install        # install dependencies
+npm run dev        # watch-mode development
+npm run build      # TypeScript check + esbuild production build
+npm test           # vitest unit tests
+npm run lint       # ESLint (incl. obsidianmd rules)
+```
+
+### Project layout
+
+```
+src/
+  main.ts               # Plugin entry: lifecycle, view registration, ribbon, commands, protocol entry, settings migration
+  types.ts              # Settings & domain types, defaults, default prompt template
+  i18n/                 # UI messages (zh / en) and the t() lookup
+  settings.ts           # Settings tab
+  views/SummaryView.ts  # "AI Summary" view (input / status / metadata / preview / history / save)
+  services/bilibili.ts  # BV parsing, metadata (API + page fallback), subtitle/danmaku fetching, cookie check
+  services/llm.ts       # OpenAI-compatible calls (single + streaming), segmented summarization, error mapping
+  services/markdown.ts  # Markdown assembly, existing-summary detection, conflict strategy, saving
+  ui/ConfirmModal.ts    # Existing-summary prompt modal
+  utils/                # Text, fault-tolerant JSON, timeout/cancel/retry utilities
+```
+
+## License
+
+Based on the original sample plugin license (0-BSD); see [LICENSE](LICENSE).

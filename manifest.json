@@ -3,7 +3,7 @@
 	"name": "Bilibili AI Summary",
 	"version": "0.1.0",
 	"minAppVersion": "1.7.2",
-	"description": "输入 Bilibili 视频链接或 BV 号，调用 OpenAI 兼容 API 生成结构化 AI 总结，并保存为 Markdown 知识库笔记。",
+	"description": "Fetch Bilibili subtitles and generate structured AI summaries with any OpenAI-compatible API, saved as Markdown knowledge-base notes.",
 	"author": "JasonShane",
 	"isDesktopOnly": false
 }

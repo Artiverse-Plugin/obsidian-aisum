@@ -1,5 +1,7 @@
 # Bilibili AI Summary（Obsidian 插件）
 
+> 🌐 English documentation: [README-en.md](README-en.md)
+
 输入 Bilibili 视频链接或 BV 号，插件自动获取视频元数据与字幕，调用你配置的 OpenAI 兼容 API 生成结构化 AI 总结，并保存为 Markdown 笔记到你的 vault，作为知识库文件使用。
 
 > 本项目基于 [obsidian-sample-plugin](https://github.com/obsidianmd/obsidian-sample-plugin) 二次开发，TypeScript + esbuild 构建。
@@ -131,20 +133,18 @@ tags:
 ## 已知限制
 
 - **字幕依赖**：总结完全基于视频字幕与元数据。视频没有 CC 字幕、AI 字幕需要登录态、或被风控时，会明确报错而不是生成低质量内容
-- **多 P 视频**：仅总结第一个分 P 的字幕
 - **接口风险**：Bilibili 无公开官方 API，接口随时可能变更或触发风控（-412/-352）；配置 cookie 可提高成功率
 - **时长限制**：超长视频字幕会被分段提炼后汇总，细节损失在所难免；字幕时间戳仅保留原始数据，不做章节对齐
+- **弹幕辅助总结**：实验性功能；弹幕接口为非官方历史接口，若返回结构变化会自动降级为不含弹幕的总结
 - **设置搜索**：设置页暂未适配 Obsidian 1.13 的声明式设置搜索 API（功能不受影响）
-- **移动端**：未使用 Node/Electron 专属 API，理论上可用，但尚未在 iOS/Android 上验证
+- **移动端**：未使用 Node/Electron 专属 API；桌面端已充分使用，移动端验证清单见 [docs/testing-checklist.md](docs/testing-checklist.md)
 - 总结质量取决于模型与字幕质量，请自行核对关键信息
 
-## P1 计划（未实现）
+## 计划中（未实现）
 
 - 手动粘贴字幕/转写文本作为兜底
-- 任务取消
-- 最近总结历史
-- 流式输出预览
-- 多套 API Provider 配置
+- 多套 AI Provider 配置切换
+- Obsidian 1.13 声明式设置 API 适配（待官方类型包更新）
 
 ## 开发
 
@@ -152,6 +152,7 @@ tags:
 npm install        # 安装依赖
 npm run dev        # watch 模式开发
 npm run build      # TypeScript 检查 + esbuild 生产构建
+npm test           # vitest 单元测试
 npm run lint       # ESLint（含 obsidianmd 规则）
 ```
 
@@ -159,15 +160,16 @@ npm run lint       # ESLint（含 obsidianmd 规则）
 
 ```
 src/
-  main.ts             # 插件入口：生命周期、视图注册、Ribbon、命令
-  types.ts            # 设置与数据类型、默认配置、默认提示词模板
-  settings.ts         # 设置页
-  views/SummaryView.ts  # “AI 总结”页面（输入/状态/元数据/预览/保存）
-  services/bilibili.ts  # BV 解析、元数据获取（接口 + 页面兜底）、字幕获取
-  services/llm.ts       # OpenAI 兼容调用、分段总结、错误映射
-  services/markdown.ts  # Markdown 组装、文件名安全、冲突策略、保存
-  ui/ConfirmModal.ts    # 文件冲突询问弹窗
-  utils/               # 文本、JSON 容错、网络超时工具
+  main.ts               # 插件入口：生命周期、视图注册、Ribbon、命令、协议入口、设置迁移
+  types.ts              # 设置与数据类型、默认配置、默认提示词模板
+  i18n/                 # 界面文案（zh / en）与 t() 取词
+  settings.ts           # 设置页
+  views/SummaryView.ts  # “AI 总结”页面（输入/状态/元数据/预览/历史/保存）
+  services/bilibili.ts  # BV 解析、元数据（接口 + 页面兜底）、字幕/弹幕获取、Cookie 校验
+  services/llm.ts       # OpenAI 兼容调用（整体 + 流式）、分段总结、错误映射
+  services/markdown.ts  # Markdown 组装、已有总结检测、冲突策略、保存
+  ui/ConfirmModal.ts    # 已有总结询问弹窗
+  utils/                # 文本、JSON 容错、超时/取消/重试工具
 ```
 
 ## 许可

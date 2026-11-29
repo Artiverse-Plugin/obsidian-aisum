@@ -553,6 +553,36 @@ body.theme-dark .aisum-conflict-buttons {
 	color: var(--aisum-accent);
 }
 
+/* ---------- 窄屏 / 移动端适配 ---------- */
+
+@media (max-width: 500px) {
+	.aisum-hero {
+		padding-top: 0;
+	}
+
+	.aisum-hero-icon {
+		height: 36px;
+		width: 36px;
+	}
+
+	.aisum-hero-icon svg {
+		height: 18px;
+		width: 18px;
+	}
+
+	.aisum-button-row {
+		flex-direction: column;
+	}
+
+	.aisum-track-chip {
+		max-width: 100%;
+	}
+
+	.aisum-preview {
+		max-height: 320px;
+	}
+}
+
 /* ---------- 动效 ---------- */
 
 @keyframes aisum-rise {
