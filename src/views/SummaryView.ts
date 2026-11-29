@@ -34,6 +34,7 @@ import { MetaCardView } from './meta-card';
 import { QueuePanelView } from './queue-panel';
 import type { QueueItem } from './queue-panel';
 import { SummaryDom } from './summary-dom';
+import type { SummaryMode } from './summary-dom';
 
 /** 各阶段状态文案（每次调用读取，保证语言切换后生效） */
 function statusLabel(stage: Exclude<SummaryStage, 'idle'>): string {
@@ -83,6 +84,8 @@ export class SummaryView extends ItemView {
 	private existingSummaryPolicy: ExistingSummaryChoice | null = null;
 	/** 当前是否处于批量任务（决定更新弹窗是否提供「应用到全部」） */
 	private isBatchRun = false;
+	/** 输入模式：视频链接 / 手动转写 */
+	private manualMode = false;
 	/** 流式预览缓冲 */
 	private streamBuffer = '';
 	private lastStreamRenderAt = 0;
@@ -134,6 +137,7 @@ export class SummaryView extends ItemView {
 			onAnki: () => {
 				if (this.lastResult && !this.running) void this.exportAnki();
 			},
+			onModeChange: (mode) => this.setMode(mode),
 			onInputEnter: () => {
 				if (!this.running) void this.run();
 			},
@@ -166,13 +170,19 @@ export class SummaryView extends ItemView {
 		this.dom.errorEl.hide();
 	}
 
+	/** 切换输入模式：视频链接 / 手动转写 */
+	private setMode(mode: SummaryMode): void {
+		this.manualMode = mode === 'manual';
+		this.dom.setMode(mode);
+	}
+
 	private setBusy(busy: boolean): void {
 		this.running = busy;
-		// 运行中主按钮可点击（作为取消按钮），输入框锁定
+		// 运行中主按钮可点击（作为取消按钮），输入控件锁定
 		this.dom.runButtonEl.disabled = false;
 		this.dom.runButtonEl.setText(busy ? t('btnCancelTask') : t('btnStart'));
 		this.dom.runButtonEl.toggleClass('aisum-btn-cancel', busy);
-		this.dom.inputEl.disabled = busy;
+		this.dom.setInputsDisabled(busy);
 	}
 
 	private async renderPreview(): Promise<void> {
@@ -198,14 +208,8 @@ export class SummaryView extends ItemView {
 		};
 	}
 
-	/** 主流程：解析输入（支持多链接批量）→ 元数据 → 字幕 → AI 总结 →（自动）保存 */
+	/** 主流程：视频链接（支持多链接批量）/ 手动转写 → AI 总结 →（自动）保存 */
 	private async run(): Promise<void> {
-		const input = this.dom.inputEl.value.trim();
-		if (!input) {
-			this.showError(t('errEmptyInput'));
-			this.setStatus('error', t('errEmptyInputStatus'));
-			return;
-		}
 		const settings = this.plugin.settings;
 		const configProblem = getConfigError(toChatParams(settings));
 		if (configProblem) {
@@ -233,17 +237,27 @@ export class SummaryView extends ItemView {
 		const notes: string[] = [];
 
 		try {
-			this.setStatus('parse');
-			// 提取全部候选（BV 号 / 短链）并展开去重；多于一个时进入批量模式
-			const bvids = await resolveBatchBvids(input, controller.signal);
-			if (bvids.length > 1) {
-				this.isBatchRun = true;
-				this.queueItems = bvids.map((bvid) => ({ bvid, status: 'pending' as const }));
-				this.queuePanel.render(this.queueItems);
-				await this.runBatch(bvids, controller.signal);
+			if (this.manualMode) {
+				await this.runManual(controller, notes);
 			} else {
-				const bvid = bvids[0] ?? input;
-				await this.runSingle(bvid, notes, controller.signal);
+				const input = this.dom.inputEl.value.trim();
+				if (!input) {
+					this.showError(t('errEmptyInput'));
+					this.setStatus('error', t('errEmptyInputStatus'));
+					return;
+				}
+				this.setStatus('parse');
+				// 提取全部候选（BV 号 / 短链）并展开去重；多于一个时进入批量模式
+				const bvids = await resolveBatchBvids(input, controller.signal);
+				if (bvids.length > 1) {
+					this.isBatchRun = true;
+					this.queueItems = bvids.map((bvid) => ({ bvid, status: 'pending' as const }));
+					this.queuePanel.render(this.queueItems);
+					await this.runBatch(bvids, controller.signal);
+				} else {
+					const bvid = bvids[0] ?? input;
+					await this.runSingle(bvid, notes, controller.signal);
+				}
 			}
 		} catch (error) {
 			this.handleTaskError(error);
@@ -251,6 +265,36 @@ export class SummaryView extends ItemView {
 			this.setBusy(false);
 			this.abortController = null;
 		}
+	}
+
+	/** 手动转写流程：跳过 Bilibili 抓取，直接对粘贴的文本生成总结 */
+	private async runManual(controller: AbortController, notes: string[]): Promise<void> {
+		const transcript = this.dom.transcriptEl.value.trim();
+		if (!transcript) {
+			this.showError(t('errEmptyTranscript'));
+			this.setStatus('error', t('errEmptyTranscript'));
+			return;
+		}
+		const meta: VideoMeta = {
+			bvid: '',
+			title: this.dom.manualTitleEl.value.trim() || t('manualDefaultTitle'),
+			author: t('untitledAuthor'),
+			publishDate: 0,
+			duration: 0,
+			desc: '',
+			cover: '',
+			url: this.dom.manualUrlEl.value.trim(),
+			source: 'manual',
+		};
+		const subtitle: SubtitleResult = {
+			text: transcript,
+			trackLan: 'manual',
+			trackDoc: t('manualTrackDoc'),
+			lineCount: transcript.split('\n').filter((line) => line.trim()).length,
+		};
+		this.setStatus('summarize');
+		this.renderMeta(meta, subtitle, [], [], null);
+		await this.summarizeAndFinish(meta, subtitle, notes, controller.signal);
 	}
 
 	/** 单视频全流程 */
@@ -476,7 +520,8 @@ export class SummaryView extends ItemView {
 		this.lastResult = {
 			meta,
 			subtitle,
-			summary: linkifyTimestamps(outcome.summary, meta.url, meta.duration),
+			// 手动转写无视频链接时跳过时间戳链接化
+			summary: meta.url ? linkifyTimestamps(outcome.summary, meta.url, meta.duration) : outcome.summary,
 			notes,
 		};
 		await this.renderPreview();

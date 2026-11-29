@@ -1,0 +1,39 @@
+import { describe, expect, it } from 'vitest';
+import { migrateSettings } from './migrate';
+
+describe('migrateSettings', () => {
+	it('v1 旧配置（无档案）迁入默认档案', () => {
+		const settings = migrateSettings(
+			{ apiBaseUrl: 'https://a.example.com/v1', apiKey: 'k', model: 'm1' },
+			1,
+		);
+		expect(settings.providers).toHaveLength(1);
+		expect(settings.providers[0]).toMatchObject({
+			name: '默认',
+			baseUrl: 'https://a.example.com/v1',
+			apiKey: 'k',
+			model: 'm1',
+		});
+		expect(settings.activeProvider).toBe('默认');
+	});
+	it('已有档案时保留，失效的 activeProvider 回退到第一个', () => {
+		const settings = migrateSettings(
+			{
+				providers: [
+					{ name: 'A', baseUrl: 'https://a', apiKey: 'ka', model: 'ma' },
+					{ name: 'B', baseUrl: 'https://b', apiKey: 'kb', model: 'mb' },
+				],
+				activeProvider: '不存在',
+			},
+			4,
+		);
+		expect(settings.providers).toHaveLength(2);
+		expect(settings.activeProvider).toBe('A');
+	});
+	it('非法数值字段被规范化', () => {
+		const settings = migrateSettings({ temperature: 9, maxTokens: -5, timeoutSeconds: 0.5 }, 3);
+		expect(settings.temperature).toBe(2);
+		expect(settings.maxTokens).toBe(4096);
+		expect(settings.timeoutSeconds).toBe(120);
+	});
+});

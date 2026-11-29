@@ -10,6 +10,8 @@ Paste a Bilibili video link or BV id and the plugin automatically fetches video 
 
 - Ribbon icon and "Open AI summary view" command; dedicated `ItemView` page (view type: `ai-summary-view`)
 - Input support: full video URLs (with query params), `b23.tv` short links, plain BV ids
+- Manual transcript fallback: switch to "Manual transcript" mode and paste a transcript to produce the same structured summary note (works for subtitle-less videos, podcasts and lectures)
+- Multiple API profiles: maintain several "URL + key + model" sets and switch in the settings (keys stored locally only)
 - Batch summarization: paste multiple links at once; they are processed sequentially, a queue panel shows per-item status, failed items retry with one click, and you can cancel anytime
 - Automatic video metadata: title, author, publish date, duration, cover, etc.
 - Multi-part (multi-P) videos: when multiple parts are detected, switch parts in-page and re-summarize with one click
@@ -51,6 +53,7 @@ The settings tab contains the following options (stored in local `data.json`, wh
 | Option | Default | Description |
 |---|---|---|
 | Interface language | `中文` (Chinese) | Wording of the settings and summary views; command names take full effect after restarting Obsidian |
+| API profile | `Default` | Maintain several "URL + key + model" sets for quick switching; edits to the fields below only affect the active profile |
 | API base URL | `https://api.openai.com/v1` | Address of an OpenAI-compatible endpoint |
 | API key | empty | Masked in the UI; stored locally only |
 | Model | `gpt-4o-mini` | Must match the model ID provided by your provider |
@@ -79,7 +82,7 @@ Privacy notes:
 
 1. Fill in the API base URL, API key and model in the settings; click **Test** to verify connectivity
 2. Click the ✨ ribbon icon or run the **Open AI summary view** command; you can also run **Summarize Bilibili link from clipboard** to summarize a copied link in one step
-3. Paste a Bilibili video link (e.g. `https://www.bilibili.com/video/BV1xx411c7mD?p=1`), a `b23.tv` short link or a plain BV id; paste multiple links at once for batch summarization
+3. Paste a Bilibili video link (e.g. `https://www.bilibili.com/video/BV1xx411c7mD?p=1`), a `b23.tv` short link or a plain BV id; paste multiple links at once for batch summarization; subtitle-less content can be summarized via the "Manual transcript" mode
 4. Click **Summarize**; the page shows: parsing input → fetching metadata → fetching subtitles → summarizing (long subtitles show segment progress). Click **Cancel** to abort anytime
 5. When finished, the page shows video metadata and a Markdown preview; multi-part videos and multiple subtitle tracks show switch bars — click to re-summarize with the new part / track
 6. With auto save on, the note is written to the vault directly (if an existing summary for the same video is found, you are asked to update it or save as a new file); otherwise click **Save to vault**

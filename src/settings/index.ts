@@ -5,7 +5,7 @@ import { checkCookieLogin } from '../services/bilibili';
 import { resolvePromptTemplate } from '../services/llm';
 import { testConnection, toChatParams } from '../services/openai-client';
 import { DEFAULT_SETTINGS } from '../types';
-import type { ConflictStrategy } from '../types';
+import type { ConflictStrategy, ProviderProfile } from '../types';
 import { describeError } from '../utils/text';
 import { addValidatedSetting, numberValidator, toNumberOrNull } from './helpers';
 
@@ -59,6 +59,25 @@ export class AiSummarySettingTab extends PluginSettingTab {
 		new Setting(containerEl).setName(t('settingsApi')).setHeading();
 		const settings = this.plugin.settings;
 
+		// 档案管理：切换 / 新建 / 删除（字段编辑仅作用于当前档案）
+		new Setting(containerEl)
+			.setName(t('settingsActiveProvider'))
+			.setDesc(t('settingsProvidersDesc'))
+			.addDropdown((dropdown) => {
+				for (const profile of settings.providers) {
+					dropdown.addOption(profile.name, profile.name);
+				}
+				dropdown.setValue(settings.activeProvider).onChange(async (name) => {
+					this.switchProvider(name);
+				});
+			})
+			.addExtraButton((button) =>
+				button.setIcon('plus').setTooltip(t('profileNew')).onClick(() => this.addProvider()),
+			)
+			.addExtraButton((button) =>
+				button.setIcon('trash').setTooltip(t('profileDelete')).onClick(() => this.deleteProvider()),
+			);
+
 		addValidatedSetting(containerEl, {
 			name: t('settingsBaseUrl'),
 			desc: t('settingsBaseUrlDesc'),
@@ -67,6 +86,9 @@ export class AiSummarySettingTab extends PluginSettingTab {
 			validate: (value) =>
 				value.trim() !== '' && !/^https?:\/\//i.test(value.trim()) ? t('validationUrl') : null,
 			onValid: async (value) => {
+				this.applyToActiveProfile((profile) => {
+					profile.baseUrl = value.trim();
+				});
 				this.plugin.settings.apiBaseUrl = value.trim();
 				await this.plugin.saveSettings();
 			},
@@ -81,6 +103,9 @@ export class AiSummarySettingTab extends PluginSettingTab {
 					.setPlaceholder(t('settingsApiKeyPlaceholder'))
 					.setValue(settings.apiKey)
 					.onChange(async (value) => {
+						this.applyToActiveProfile((profile) => {
+							profile.apiKey = value.trim();
+						});
 						this.plugin.settings.apiKey = value.trim();
 						await this.plugin.saveSettings();
 					});
@@ -92,6 +117,9 @@ export class AiSummarySettingTab extends PluginSettingTab {
 			placeholder: EXAMPLE_MODEL,
 			value: settings.model,
 			onValid: async (value) => {
+				this.applyToActiveProfile((profile) => {
+					profile.model = value.trim();
+				});
 				this.plugin.settings.model = value.trim();
 				await this.plugin.saveSettings();
 			},
@@ -297,6 +325,62 @@ export class AiSummarySettingTab extends PluginSettingTab {
 						await this.plugin.saveSettings();
 					}),
 			);
+	}
+
+	/** 当前生效档案 */
+	private activeProfile(): ProviderProfile | undefined {
+		const settings = this.plugin.settings;
+		return settings.providers.find((profile) => profile.name === settings.activeProvider);
+	}
+
+	/** 编辑写回当前档案（档案为唯一事实来源，顶层字段为镜像） */
+	private applyToActiveProfile(apply: (profile: ProviderProfile) => void): void {
+		const profile = this.activeProfile();
+		if (profile) apply(profile);
+	}
+
+	/** 切换档案：把档案值镜像到顶层字段 */
+	private switchProvider(name: string): void {
+		const profile = this.plugin.settings.providers.find((candidate) => candidate.name === name);
+		if (!profile) return;
+		const settings = this.plugin.settings;
+		settings.activeProvider = profile.name;
+		settings.apiBaseUrl = profile.baseUrl;
+		settings.apiKey = profile.apiKey;
+		settings.model = profile.model;
+		void this.plugin.saveSettings();
+		this.display();
+	}
+
+	private addProvider(): void {
+		const settings = this.plugin.settings;
+		const active = this.activeProfile();
+		let index = settings.providers.length + 1;
+		let name = `${t('profileNewName')} ${index}`;
+		while (settings.providers.some((profile) => profile.name === name)) {
+			index++;
+			name = `${t('profileNewName')} ${index}`;
+		}
+		const profile: ProviderProfile = active
+			? { ...active, name }
+			: { name, baseUrl: '', apiKey: '', model: '' };
+		settings.providers.push(profile);
+		settings.activeProvider = name;
+		void this.plugin.saveSettings();
+		this.display();
+	}
+
+	private deleteProvider(): void {
+		const settings = this.plugin.settings;
+		if (settings.providers.length <= 1) {
+			new Notice(t('noticeProfileLast'));
+			return;
+		}
+		settings.providers = settings.providers.filter(
+			(profile) => profile.name !== settings.activeProvider,
+		);
+		const first = settings.providers[0];
+		if (first) this.switchProvider(first.name);
 	}
 
 	private renderBilibiliSection(containerEl: HTMLElement): void {

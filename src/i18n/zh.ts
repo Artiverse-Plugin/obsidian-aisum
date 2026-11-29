@@ -104,6 +104,25 @@ export const zh = {
 	noticeAnkiEmpty: '未在总结中找到「关键概念」内容，无法生成卡片',
 	errAnkiPrefix: 'Anki 导出失败：',
 
+	// 手动转写模式
+	modeVideo: '视频链接',
+	modeManual: '手动转写',
+	manualTranscriptPlaceholder: '粘贴字幕 / 转写文本（支持时间戳行）…',
+	manualTitlePlaceholder: '标题（可选，默认「手动转写总结」）',
+	manualUrlPlaceholder: '视频链接（可选，用于时间戳跳转）',
+	manualDefaultTitle: '手动转写总结',
+	manualTrackDoc: '手动转写',
+	errEmptyTranscript: '请粘贴字幕或转写文本',
+
+	// Provider 档案
+	settingsActiveProvider: 'API 档案',
+	settingsProvidersDesc: '维护多套 API 配置快速切换；下方字段编辑仅作用于当前档案',
+	profileNew: '新建档案',
+	profileDelete: '删除当前档案',
+	profileNewName: '档案',
+	defaultProfileName: '默认',
+	noticeProfileLast: '至少保留一个档案',
+
 	// 弹窗
 	conflictTitle: '文件已存在',
 	conflictPrompt: '目标文件已存在，选择保存方式：',

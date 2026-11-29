@@ -557,6 +557,55 @@ body.theme-dark .aisum-conflict-buttons {
 	color: var(--aisum-accent);
 }
 
+/* ---------- 模式切换与手动转写 ---------- */
+
+.aisum-mode-row {
+	display: flex;
+	gap: 8px;
+	margin-bottom: 12px;
+}
+
+.aisum-manual-fields {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.aisum-manual-transcript,
+.aisum-manual-field {
+	background: var(--background-secondary);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--aisum-radius-control);
+	font-size: 14px;
+	padding: 10px 14px;
+	transition:
+		border-color 0.15s ease,
+		box-shadow 0.15s ease;
+	width: 100%;
+}
+
+.aisum-manual-transcript {
+	line-height: 1.6;
+	min-height: 140px;
+	resize: vertical;
+}
+
+.aisum-manual-field {
+	height: 40px;
+}
+
+.aisum-manual-transcript::placeholder,
+.aisum-manual-field::placeholder {
+	color: var(--text-faint);
+}
+
+.aisum-manual-transcript:focus,
+.aisum-manual-field:focus {
+	border-color: var(--aisum-accent);
+	box-shadow: 0 0 0 3px color-mix(in srgb, var(--aisum-accent) 22%, transparent);
+	outline: none;
+}
+
 /* ---------- 窄屏 / 移动端适配 ---------- */
 
 @media (max-width: 500px) {

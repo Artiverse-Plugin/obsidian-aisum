@@ -1,6 +1,8 @@
 import { setIcon } from 'obsidian';
 import { t } from '../i18n';
 
+export type SummaryMode = 'video' | 'manual';
+
 /** SummaryView 的交互回调 */
 export interface SummaryDomHandlers {
 	/** 主按钮：未运行时开始总结，运行中为取消 */
@@ -11,6 +13,8 @@ export interface SummaryDomHandlers {
 	onAnki: () => void;
 	/** 输入框回车 */
 	onInputEnter: () => void;
+	/** 模式切换（视频链接 / 手动转写） */
+	onModeChange: (mode: SummaryMode) => void;
 }
 
 /**
@@ -19,6 +23,9 @@ export interface SummaryDomHandlers {
  */
 export class SummaryDom {
 	readonly inputEl: HTMLInputElement;
+	readonly transcriptEl: HTMLTextAreaElement;
+	readonly manualTitleEl: HTMLInputElement;
+	readonly manualUrlEl: HTMLInputElement;
 	readonly runButtonEl: HTMLButtonElement;
 	readonly saveButtonEl: HTMLButtonElement;
 	readonly ankiButtonEl: HTMLButtonElement;
@@ -28,6 +35,11 @@ export class SummaryDom {
 	readonly previewEl: HTMLElement;
 	readonly queueEl: HTMLElement;
 	readonly historyEl: HTMLElement;
+
+	private readonly inputRow: HTMLElement;
+	private readonly manualFields: HTMLElement;
+	private readonly modeVideoChip: HTMLButtonElement;
+	private readonly modeManualChip: HTMLButtonElement;
 
 	constructor(container: HTMLElement, handlers: SummaryDomHandlers) {
 		container.empty();
@@ -43,10 +55,24 @@ export class SummaryDom {
 		heroText.createEl('h2', { text: t('viewTitle'), cls: 'aisum-hero-title' });
 		heroText.createDiv({ cls: 'aisum-hint', text: t('viewHint') });
 
-		// 输入卡片
+		// 输入卡片：模式切换 + 视频输入 / 手动转写字段
 		const card = wrap.createDiv({ cls: 'aisum-card aisum-card-input' });
-		const inputRow = card.createDiv({ cls: 'aisum-input-row' });
-		this.inputEl = inputRow.createEl('input', {
+		const modeRow = card.createDiv({ cls: 'aisum-mode-row' });
+		this.modeVideoChip = modeRow.createEl('button', {
+			cls: 'aisum-track-chip aisum-mode-chip-active',
+			text: t('modeVideo'),
+			attr: { type: 'button' },
+		});
+		this.modeVideoChip.addEventListener('click', () => handlers.onModeChange('video'));
+		this.modeManualChip = modeRow.createEl('button', {
+			cls: 'aisum-track-chip',
+			text: t('modeManual'),
+			attr: { type: 'button' },
+		});
+		this.modeManualChip.addEventListener('click', () => handlers.onModeChange('manual'));
+
+		this.inputRow = card.createDiv({ cls: 'aisum-input-row' });
+		this.inputEl = this.inputRow.createEl('input', {
 			type: 'text',
 			cls: 'aisum-input',
 			placeholder: 'https://www.bilibili.com/video/BV…',
@@ -54,6 +80,25 @@ export class SummaryDom {
 		this.inputEl.spellcheck = false;
 		this.inputEl.addEventListener('keydown', (evt: KeyboardEvent) => {
 			if (evt.key === 'Enter') handlers.onInputEnter();
+		});
+
+		this.manualFields = card.createDiv({ cls: 'aisum-manual-fields' });
+		this.manualFields.hide();
+		this.transcriptEl = this.manualFields.createEl('textarea', {
+			cls: 'aisum-manual-transcript',
+			placeholder: t('manualTranscriptPlaceholder'),
+			attr: { rows: '8' },
+		});
+		this.transcriptEl.spellcheck = false;
+		this.manualTitleEl = this.manualFields.createEl('input', {
+			type: 'text',
+			cls: 'aisum-manual-field',
+			placeholder: t('manualTitlePlaceholder'),
+		});
+		this.manualUrlEl = this.manualFields.createEl('input', {
+			type: 'text',
+			cls: 'aisum-manual-field',
+			placeholder: t('manualUrlPlaceholder'),
 		});
 
 		const buttonRow = card.createDiv({ cls: 'aisum-button-row' });
@@ -91,5 +136,23 @@ export class SummaryDom {
 		this.queueEl.hide();
 		this.historyEl = wrap.createDiv({ cls: 'aisum-card aisum-history' });
 		this.historyEl.hide();
+	}
+
+	/** 切换输入模式：视频链接 / 手动转写（切换单输入框与转写字段的可见性） */
+	setMode(mode: SummaryMode): void {
+		const manual = mode === 'manual';
+		this.modeVideoChip.toggleClass('aisum-mode-chip-active', !manual);
+		this.modeManualChip.toggleClass('aisum-mode-chip-active', manual);
+		this.inputRow.hide();
+		this.manualFields.hide();
+		(manual ? this.manualFields : this.inputRow).show();
+	}
+
+	/** 运行中锁定全部输入控件 */
+	setInputsDisabled(disabled: boolean): void {
+		this.inputEl.disabled = disabled;
+		this.transcriptEl.disabled = disabled;
+		this.manualTitleEl.disabled = disabled;
+		this.manualUrlEl.disabled = disabled;
 	}
 }

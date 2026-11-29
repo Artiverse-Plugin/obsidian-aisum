@@ -110,6 +110,26 @@ export const en: Messages = {
 	noticeAnkiEmpty: 'No "Key concepts" section found in the summary; nothing to export',
 	errAnkiPrefix: 'Anki export failed: ',
 
+	// Manual transcript mode
+	modeVideo: 'Video link',
+	modeManual: 'Manual transcript',
+	manualTranscriptPlaceholder: 'Paste subtitles / transcript (timestamp lines supported)…',
+	manualTitlePlaceholder: 'Title (optional, defaults to "Manual transcript summary")',
+	manualUrlPlaceholder: 'Video link (optional, for timestamp jumps)',
+	manualDefaultTitle: 'Manual transcript summary',
+	manualTrackDoc: 'Manual transcript',
+	errEmptyTranscript: 'Paste a subtitle or transcript first',
+
+	// Provider profiles
+	settingsActiveProvider: 'API profile',
+	settingsProvidersDesc:
+		'Maintain multiple API configurations for quick switching; editing the fields below only affects the active profile',
+	profileNew: 'New profile',
+	profileDelete: 'Delete active profile',
+	profileNewName: 'Profile',
+	defaultProfileName: 'Default',
+	noticeProfileLast: 'Keep at least one profile',
+
 	// Modals
 	conflictTitle: 'File already exists',
 	conflictPrompt: 'The target file exists. Choose how to save:',

@@ -42,16 +42,19 @@ export class MetaCardView {
 			}
 		};
 		addRow(t('metaAuthor'), meta.author);
-		addRow(t('metaDuration'), formatDuration(meta.duration));
-		addRow(t('metaPublish'), formatUnixDate(meta.publishDate) || t('unknownDate'));
-		addRow(t('metaBvid'), meta.bvid);
+		// 手动转写模式下部分字段缺失，按条件渲染
+		if (meta.duration > 0) addRow(t('metaDuration'), formatDuration(meta.duration));
+		if (meta.publishDate > 0) {
+			addRow(t('metaPublish'), formatUnixDate(meta.publishDate) || t('unknownDate'));
+		}
+		if (meta.bvid) addRow(t('metaBvid'), meta.bvid);
 		addRow(
 			t('metaSubtitle'),
 			subtitle.trackDoc
 				? t('subtitleInfoTemplate', { doc: subtitle.trackDoc, count: subtitle.lineCount })
 				: t('subtitleInfoPlainTemplate', { count: subtitle.lineCount }),
 		);
-		addRow(t('metaLink'), meta.url, meta.url);
+		if (meta.url) addRow(t('metaLink'), meta.url, meta.url);
 		container.show();
 
 		this.renderChips(

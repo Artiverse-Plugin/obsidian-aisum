@@ -1,6 +1,7 @@
 import { Notice, Plugin, type WorkspaceLeaf } from 'obsidian';
 import { setLocale, t } from './i18n';
 import { AiSummarySettingTab } from './settings';
+import { migrateSettings } from './settings/migrate';
 import { SummaryView } from './views/SummaryView';
 import { DEFAULT_SETTINGS, VIEW_TYPE_AI_SUMMARY } from './types';
 import type { AiSummarySettings } from './types';
@@ -9,28 +10,7 @@ import type { AiSummarySettings } from './types';
 const SETTINGS_SAVE_DEBOUNCE_MS = 500;
 
 /** 当前设置数据版本；数据结构不兼容变更时递增并在 migrateSettings 中补充迁移逻辑 */
-const SETTINGS_DATA_VERSION = 3;
-
-/**
- * 迁移旧版本设置数据到当前结构。
- * v1 → v2 仅新增字段（默认值兜底），并规范化可能损坏的数值；
- * 后续不兼容变更在此按 fromVersion 逐步迁移。
- */
-function migrateSettings(stored: Record<string, unknown>, fromVersion: number): AiSummarySettings {
-	void fromVersion;
-	const settings: AiSummarySettings = { ...DEFAULT_SETTINGS, ...stored };
-	// 数值字段规范化
-	if (!Number.isFinite(settings.temperature)) settings.temperature = DEFAULT_SETTINGS.temperature;
-	settings.temperature = Math.min(2, Math.max(0, settings.temperature));
-	if (!Number.isInteger(settings.maxTokens) || settings.maxTokens < 0) {
-		settings.maxTokens = DEFAULT_SETTINGS.maxTokens;
-	}
-	if (!Number.isInteger(settings.timeoutSeconds) || settings.timeoutSeconds < 1) {
-		settings.timeoutSeconds = DEFAULT_SETTINGS.timeoutSeconds;
-	}
-	if (settings.uiLanguage !== 'en') settings.uiLanguage = 'zh';
-	return settings;
-}
+const SETTINGS_DATA_VERSION = 4;
 
 export default class AiSummaryPlugin extends Plugin {
 	settings: AiSummarySettings = { ...DEFAULT_SETTINGS };

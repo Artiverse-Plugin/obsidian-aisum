@@ -12,6 +12,7 @@ const meta: VideoMeta = {
 	desc: 'd',
 	cover: 'https://img.example.com/a.jpg',
 	url: 'https://www.bilibili.com/video/BV1abcDEFghi/',
+	source: 'bilibili',
 };
 
 const settings: AiSummarySettings = { ...DEFAULT_SETTINGS };

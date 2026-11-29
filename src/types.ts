@@ -90,6 +90,18 @@ export interface AiSummarySettings {
 	includeDanmaku: boolean;
 	/** 笔记标签（逗号分隔）；留空时按界面语言使用默认标签 */
 	noteTags: string;
+	/** API 供应商档案列表（至少一项；apiBaseUrl/apiKey/model 为当前档案的镜像） */
+	providers: ProviderProfile[];
+	/** 当前生效档案的名称 */
+	activeProvider: string;
+}
+
+/** 一套 API 供应商配置（切换时镜像到顶层 apiBaseUrl/apiKey/model） */
+export interface ProviderProfile {
+	name: string;
+	baseUrl: string;
+	apiKey: string;
+	model: string;
 }
 
 export const VIEW_TYPE_AI_SUMMARY = 'ai-summary-view';
@@ -116,7 +128,7 @@ export interface VideoPage {
 	title: string;
 }
 
-/** Bilibili 视频元数据 */
+/** Bilibili 视频元数据（手动转写模式下为合成元数据，source 为 manual） */
 export interface VideoMeta {
 	bvid: string;
 	title: string;
@@ -128,6 +140,8 @@ export interface VideoMeta {
 	desc: string;
 	cover: string;
 	url: string;
+	/** 内容来源：bilibili 抓取 / 手动粘贴转写 */
+	source: 'bilibili' | 'manual';
 }
 
 /** 一条字幕轨道 */
@@ -176,4 +190,6 @@ export const DEFAULT_SETTINGS: AiSummarySettings = {
 	streamOutput: true,
 	includeDanmaku: false,
 	noteTags: '',
+	providers: [],
+	activeProvider: '',
 };

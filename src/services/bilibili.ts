@@ -195,6 +195,7 @@ export function toVideoMeta(raw: unknown, bvid: string): VideoResource | null {
 		desc: asString(record.desc).trim(),
 		cover: asString(record.pic),
 		url: `https://www.bilibili.com/video/${asString(record.bvid) || bvid}/`,
+		source: 'bilibili',
 	};
 	return { meta, cid, pages: extractPages(record, cid, title) };
 }

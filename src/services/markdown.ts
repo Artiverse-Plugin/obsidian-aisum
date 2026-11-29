@@ -36,10 +36,10 @@ export function resolveSummaryTags(settings: AiSummarySettings): string[] {
 	return ['ai-summary', 'bilibili', t('defaultVideoTag')];
 }
 
-/** 生成安全的文件名主体：{bvid}-{sanitized_title} */
+/** 生成安全的文件名主体：{bvid}-{sanitized_title}；手动转写（无 bvid）仅用标题 */
 function buildBaseName(meta: VideoMeta): string {
 	const title = sanitizeFileName(meta.title, 60);
-	return sanitizeFileName(`${meta.bvid}-${title}`, 120);
+	return meta.bvid ? sanitizeFileName(`${meta.bvid}-${title}`, 120) : sanitizeFileName(title, 120);
 }
 
 function withTimestampSuffix(base: string, d: Date): string {
@@ -80,8 +80,8 @@ function buildFrontmatter(meta: VideoMeta, settings: AiSummarySettings): string 
 	const lines = [
 		'---',
 		`title: "${escapeYaml(meta.title)}"`,
-		'source: "bilibili"',
-		`bvid: "${escapeYaml(meta.bvid)}"`,
+		`source: "${meta.source}"`,
+		...(meta.bvid ? [`bvid: "${escapeYaml(meta.bvid)}"`] : []),
 		`author: "${escapeYaml(meta.author)}"`,
 		`publish_date: "${escapeYaml(formatUnixDate(meta.publishDate))}"`,
 		// 未加引号的 ISO 日期与数值字段：YAML 解析为 date/number 类型，Dataview 可直接排序与聚合
