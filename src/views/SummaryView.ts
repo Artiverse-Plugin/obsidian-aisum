@@ -1,4 +1,4 @@
-import { ItemView, MarkdownRenderer, Notice, TFile, type WorkspaceLeaf } from 'obsidian';
+import { ItemView, MarkdownRenderer, Notice, setIcon, TFile, type WorkspaceLeaf } from 'obsidian';
 import type AiSummaryPlugin from '../main';
 import { fetchBilibiliResource } from '../services/bilibili';
 import { summarizeVideo } from '../services/llm';
@@ -60,13 +60,24 @@ export class SummaryView extends ItemView {
 	private render(): void {
 		const root = this.contentEl;
 		root.empty();
-		root.createEl('h2', { text: 'AI 视频总结' });
-		root.createDiv({
+		root.addClass('aisum-root');
+
+		const wrap = root.createDiv({ cls: 'aisum-wrap' });
+
+		// 页头：iOS 应用图标式圆角方块 + 大标题 + 副标题
+		const hero = wrap.createDiv({ cls: 'aisum-hero' });
+		const heroIcon = hero.createDiv({ cls: 'aisum-hero-icon' });
+		setIcon(heroIcon, 'sparkles');
+		const heroText = hero.createDiv({ cls: 'aisum-hero-text' });
+		heroText.createEl('h2', { text: 'AI 视频总结', cls: 'aisum-hero-title' });
+		heroText.createDiv({
 			cls: 'aisum-hint',
-			text: '粘贴 Bilibili 视频链接或 BV 号，插件会获取视频元数据与字幕，调用 AI 生成结构化总结并保存为 Markdown 笔记。',
+			text: '粘贴 Bilibili 视频链接或 BV 号，自动获取字幕并生成结构化总结，保存为 Markdown 笔记。',
 		});
 
-		const inputRow = root.createDiv({ cls: 'aisum-input-row' });
+		// 输入卡片
+		const card = wrap.createDiv({ cls: 'aisum-card aisum-card-input' });
+		const inputRow = card.createDiv({ cls: 'aisum-input-row' });
 		this.inputEl = inputRow.createEl('input', {
 			type: 'text',
 			cls: 'aisum-input',
@@ -79,25 +90,32 @@ export class SummaryView extends ItemView {
 			}
 		});
 
-		const buttonRow = root.createDiv({ cls: 'aisum-button-row' });
-		this.runButtonEl = buttonRow.createEl('button', { text: '开始总结', cls: 'mod-cta' });
+		const buttonRow = card.createDiv({ cls: 'aisum-button-row' });
+		this.runButtonEl = buttonRow.createEl('button', {
+			text: '开始总结',
+			cls: 'aisum-btn aisum-btn-primary mod-cta',
+		});
 		this.registerDomEvent(this.runButtonEl, 'click', () => {
 			if (!this.running) void this.run();
 		});
-		this.saveButtonEl = buttonRow.createEl('button', { text: '保存到 vault' });
+		this.saveButtonEl = buttonRow.createEl('button', {
+			text: '保存到 vault',
+			cls: 'aisum-btn aisum-btn-secondary',
+		});
 		this.saveButtonEl.disabled = true;
 		this.registerDomEvent(this.saveButtonEl, 'click', () => {
 			if (this.lastResult && !this.running) void this.save();
 		});
 
-		this.statusEl = root.createDiv({ cls: 'aisum-status aisum-status-idle', text: '待输入' });
-		this.errorEl = root.createDiv({ cls: 'aisum-error' });
+		this.statusEl = wrap.createDiv({ cls: 'aisum-status aisum-status-idle' });
+		this.setStatus('idle');
+		this.errorEl = wrap.createDiv({ cls: 'aisum-error' });
 		this.errorEl.hide();
-		this.metaEl = root.createDiv({ cls: 'aisum-meta' });
+		this.metaEl = wrap.createDiv({ cls: 'aisum-card aisum-meta' });
 		this.metaEl.hide();
 
-		root.createDiv({ cls: 'aisum-preview-label', text: '生成结果预览' });
-		this.previewEl = root.createDiv({ cls: 'aisum-preview' });
+		wrap.createDiv({ cls: 'aisum-preview-label', text: '生成结果预览' });
+		this.previewEl = wrap.createDiv({ cls: 'aisum-card aisum-preview' });
 		this.previewEl.hide();
 	}
 
@@ -105,7 +123,9 @@ export class SummaryView extends ItemView {
 		const base = STAGE_LABELS[stage as Exclude<SummaryStage, 'idle'>] ?? '';
 		const text = stage === 'idle' ? '待输入' : detail ? `${base}${base ? ' ' : ''}${detail}` : base;
 		this.statusEl.className = `aisum-status aisum-status-${stage}`;
-		this.statusEl.setText(text);
+		this.statusEl.empty();
+		this.statusEl.createSpan({ cls: 'aisum-status-dot' });
+		this.statusEl.createSpan({ text });
 	}
 
 	private showError(message: string): void {
