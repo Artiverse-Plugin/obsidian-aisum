@@ -59,6 +59,10 @@ export interface AiSummarySettings {
 	uiLanguage: Locale;
 	/** 是否在笔记标题下方嵌入视频封面（远程图片） */
 	embedCover: boolean;
+	/** 流式输出总结（服务商不支持时自动回退为整体返回） */
+	streamOutput: boolean;
+	/** 是否拉取弹幕采样作为辅助材料（实验性） */
+	includeDanmaku: boolean;
 }
 
 export const VIEW_TYPE_AI_SUMMARY = 'ai-summary-view';
@@ -142,4 +146,6 @@ export const DEFAULT_SETTINGS: AiSummarySettings = {
 	bilibiliCookie: '',
 	uiLanguage: 'zh',
 	embedCover: false,
+	streamOutput: true,
+	includeDanmaku: false,
 };

@@ -15,7 +15,8 @@ export const zh = {
 
 	// 视图
 	viewTitle: 'AI 视频总结',
-	viewHint: '粘贴 Bilibili 视频链接或 BV 号，自动获取字幕并生成结构化总结，保存为 Markdown 笔记。',
+	viewHint:
+		'粘贴 Bilibili 视频链接或 BV 号（可一次粘贴多个链接批量总结），自动获取字幕并生成结构化总结，保存为 Markdown 笔记。',
 	btnStart: '开始总结',
 	btnCancelTask: '取消总结',
 	btnSave: '保存到 vault',
@@ -53,6 +54,33 @@ export const zh = {
 	noticeSaveCancelled: '已取消保存',
 	chunkedNote: '字幕较长（共 {{count}} 段），已分段提炼要点后汇总生成。',
 	errPageNoSubtitle: '该分P没有可用字幕（可能尚未生成 CC/AI 字幕）',
+
+	// 批量总结
+	batchProgressTemplate: '（{{current}}/{{total}}）',
+	batchDone: '批量总结完成：{{ok}}/{{total}} 成功',
+	batchFailuresTemplate: '以下视频处理失败：\n{{list}}',
+
+	// 流式输出
+	settingsStreamOutput: '流式输出',
+	settingsStreamOutputDesc: '总结逐步显示生成内容（需服务商支持流式接口；不支持时自动回退为整体返回）',
+
+	// 弹幕
+	statusDanmaku: '获取弹幕…',
+	danmakuSectionHeader: '【以下是观众弹幕采样，仅作为观众反应的补充参考，不要当作视频内容或字幕】',
+	danmakuFailedNote: '弹幕获取失败，本次总结未包含弹幕信息。',
+	errDanmakuRequest: '弹幕获取失败',
+	errDanmakuEmpty: '弹幕内容为空（接口结构可能已变更，或视频没有弹幕）',
+
+	// Cookie 检测
+	settingsCheckCookie: '测试 Cookie',
+	settingsCheckCookieDesc: '校验已配置的 Bilibili Cookie 是否为有效登录态',
+	noticeCookieOk: 'Cookie 有效：已登录',
+	noticeCookieInvalid: 'Cookie 无效或未登录',
+	noticeCookieEmpty: '请先在上方填写 Bilibili Cookie',
+
+	// 会话历史
+	historyTitle: '本次会话历史',
+	historyRerun: '未保存（点击重新总结）',
 
 	// 弹窗
 	conflictTitle: '文件已存在',
@@ -155,6 +183,8 @@ export const zh = {
 	settingsSummaryLangDesc: '生成总结使用的语言',
 	settingsSubtitlePrefs: '字幕语言优先级',
 	settingsSubtitlePrefsDesc: '逗号分隔的语言代码，按优先级匹配；留空则使用第一条可用字幕',
+	settingsDanmaku: '弹幕辅助总结',
+	settingsDanmakuDesc: '拉取视频弹幕采样后作为补充材料提供给模型（实验性；弹幕仅作观众反应参考，不当作视频内容）',
 	settingsOutput: '输出',
 	settingsOutputDir: '输出目录',
 	settingsOutputDirDesc: '相对 vault 根目录，不存在时自动创建；留空保存到根目录',

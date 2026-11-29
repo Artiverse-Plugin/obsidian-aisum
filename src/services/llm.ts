@@ -273,17 +273,39 @@ async function distillChunks(
 	return partials;
 }
 
+/** 总结任务的可选参数 */
+export interface SummarizeOptions {
+	onProgress?: (progress: SummarizeProgress) => void;
+	signal?: AbortSignal;
+	/** 流式增量回调；仅在最终总结调用时触发（分段提炼过程不回调） */
+	onDelta?: (delta: string) => void;
+	/** 弹幕采样文本，作为补充材料拼入提示词 */
+	danmaku?: string;
+}
+
+/** 按是否提供增量回调选择流式或整体调用 */
+async function completeOrStream(
+	params: ChatParams,
+	messages: ChatMessage[],
+	onDelta?: (delta: string) => void,
+	signal?: AbortSignal,
+): Promise<string> {
+	return onDelta
+		? streamChatCompletion(params, messages, onDelta, signal)
+		: chatCompletion(params, messages, signal);
+}
+
 /**
  * 生成视频总结。短字幕直接套用提示词模板；长字幕先并发逐块提炼要点，再用模板汇总，
- * 避免超出模型上下文。
+ * 避免超出模型上下文。弹幕（如提供）作为补充材料拼入最终提示词。
  */
 export async function summarizeVideo(
 	settings: AiSummarySettings,
 	meta: VideoMeta,
 	subtitleText: string,
-	onProgress?: (progress: SummarizeProgress) => void,
-	signal?: AbortSignal,
+	options: SummarizeOptions = {},
 ): Promise<SummarizeOutcome> {
+	const { onProgress, signal, onDelta, danmaku } = options;
 	const trimmed = subtitleText.trim();
 	if (!trimmed) throw new LlmError(t('errSubtitleEmptyLlm'));
 	const params = toChatParams(settings);
@@ -300,14 +322,21 @@ export async function summarizeVideo(
 		duration: formatDuration(meta.duration),
 		pubdate: formatUnixDate(meta.publishDate) || t('unknownDate'),
 	};
+	const danmakuBlock = danmaku?.trim()
+		? `\n\n${t('danmakuSectionHeader')}\n${danmaku.trim()}`
+		: '';
 
 	const chunks = splitTranscript(trimmed);
 	if (chunks.length <= 1) {
 		onProgress?.({ current: 1, total: 1 });
-		const user = renderTemplate(settings.promptTemplate, { ...baseVars, subtitle: trimmed });
-		const summary = await chatCompletion(
+		const user = renderTemplate(settings.promptTemplate, {
+			...baseVars,
+			subtitle: `${trimmed}${danmakuBlock}`,
+		});
+		const summary = await completeOrStream(
 			params,
 			[{ role: 'system', content: system }, { role: 'user', content: user }],
+			onDelta,
 			signal,
 		);
 		return { summary, chunked: false, chunkCount: 1 };
@@ -319,12 +348,168 @@ export async function summarizeVideo(
 
 	throwIfCancelled(signal);
 	onProgress?.({ current: chunks.length + 1, total: chunks.length + 1 });
-	const finalSubtitle = `${t('llmChunkedPrefix')}\n\n${merged}`;
+	const finalSubtitle = `${t('llmChunkedPrefix')}\n\n${merged}${danmakuBlock}`;
 	const user = renderTemplate(settings.promptTemplate, { ...baseVars, subtitle: finalSubtitle });
-	const summary = await chatCompletion(
+	const summary = await completeOrStream(
 		params,
 		[{ role: 'system', content: system }, { role: 'user', content: user }],
+		onDelta,
 		signal,
 	);
 	return { summary, chunked: true, chunkCount: chunks.length };
+}
+
+/** 解析单个 SSE 事件块的增量文本（导出供单元测试） */
+export function extractSseDelta(event: string): string {
+	let delta = '';
+	for (const line of event.split(/\r?\n/)) {
+		if (!line.startsWith('data:')) continue;
+		const payload = line.slice(5).trim();
+		if (!payload || payload === '[DONE]') continue;
+		const json = safeParseJson(payload);
+		const piece = pick(json, 'choices.0.delta.content');
+		if (typeof piece === 'string') delta += piece;
+	}
+	return delta;
+}
+
+/**
+ * 流式调用 OpenAI 兼容 /chat/completions（SSE）。
+ * - 首字节前遵守超时与重试；收到首个增量后中途失败不再重试（避免内容重复）
+ * - 服务商不支持流式（返回 JSON）时自动回退为整体解析
+ */
+export async function streamChatCompletion(
+	params: ChatParams,
+	messages: ChatMessage[],
+	onDelta: (delta: string) => void,
+	signal?: AbortSignal,
+): Promise<string> {
+	assertConfigured(params);
+	const url = `${normalizeBaseUrl(params.baseUrl)}/chat/completions`;
+	const body: Record<string, unknown> = {
+		model: params.model.trim(),
+		messages,
+		temperature: Math.min(2, Math.max(0, params.temperature)),
+		stream: true,
+	};
+	if (params.maxTokens > 0) {
+		body.max_tokens = Math.floor(params.maxTokens);
+	}
+
+	let received = false;
+	return withRetry(
+		async () => {
+			received = false;
+			throwIfCancelled(signal);
+
+			let response: Response;
+			try {
+				// 超时约束建连与响应头阶段；流式读取阶段由取消信号控制。
+				// 此处必须用原生 fetch（requestUrl 不支持 SSE 流式读取）；window.* 保证 popout 窗口正确性
+				response = await withTimeout(
+					window.fetch(url, {
+						method: 'POST',
+						headers: {
+							Authorization: `Bearer ${params.apiKey.trim()}`,
+							'Content-Type': 'application/json',
+						},
+						body: JSON.stringify(body),
+						signal,
+					}),
+					params.timeoutSeconds,
+					t('errTimeout', { seconds: params.timeoutSeconds }),
+				);
+			} catch (error) {
+				if (signal?.aborted) throw new CancelledError();
+				if (error instanceof CancelledError) throw error;
+				throw new LlmError(`${t('errLlmNetwork')}${t('errBiliMessageSuffix')}${describeError(error)}`, true);
+			}
+
+			if (!response.ok) {
+				const errorText = await response.text();
+				const json = safeParseJson(errorText);
+				const serverMessage = json === null ? '' : extractServerError(json, '');
+				throw new LlmError(
+					mapHttpStatus(response.status, serverMessage),
+					response.status === 429 || response.status >= 500,
+				);
+			}
+
+			const contentType = response.headers.get('content-type') ?? '';
+			if (!contentType.includes('text/event-stream')) {
+				// 服务商未启用流式：回退为整体 JSON 解析
+				const rawText = await response.text();
+				const json = safeParseJson(rawText);
+				if (json === null) {
+					throw new LlmError(t('errLlmUnparseable', { status: response.status, body: truncate(rawText, 200) }));
+				}
+				const content = extractContent(json);
+				if (!content) {
+					const serverMessage = extractServerError(json, '');
+					throw new LlmError(
+						serverMessage ? t('errEmptyContentServer', { message: serverMessage }) : t('errEmptyContent'),
+					);
+				}
+				received = true;
+				onDelta(content);
+				return content;
+			}
+
+			const reader = response.body?.getReader();
+			if (!reader) {
+				// 环境不支持流读取：回退整体读取
+				const rawText = await response.text();
+				const json = safeParseJson(rawText);
+				const content = json === null ? '' : extractContent(json);
+				if (!content) throw new LlmError(t('errEmptyContent'));
+				received = true;
+				onDelta(content);
+				return content;
+			}
+
+			let full = '';
+			let buffer = '';
+			const decoder = new TextDecoder();
+			const handleEvent = (event: string): void => {
+				const delta = extractSseDelta(event);
+				if (delta) {
+					full += delta;
+					received = true;
+					onDelta(delta);
+				}
+			};
+			const eventPattern = /\r?\n\r?\n/g;
+			try {
+				for (;;) {
+					throwIfCancelled(signal);
+					const { done, value } = await reader.read();
+					if (done) break;
+					buffer += decoder.decode(value, { stream: true });
+					let match = eventPattern.exec(buffer);
+					while (match) {
+						handleEvent(buffer.slice(0, match.index));
+						buffer = buffer.slice(match.index + match[0].length);
+						eventPattern.lastIndex = 0;
+						match = eventPattern.exec(buffer);
+					}
+				}
+				if (buffer.trim()) handleEvent(buffer);
+			} catch (error) {
+				if (signal?.aborted) throw new CancelledError();
+				if (error instanceof CancelledError) throw error;
+				throw new LlmError(`${t('errLlmNetwork')}${t('errBiliMessageSuffix')}${describeError(error)}`, !received);
+			}
+
+			if (!full.trim()) {
+				throw new LlmError(t('errEmptyContent'));
+			}
+			return full;
+		},
+		{
+			maxAttempts: LLM_MAX_ATTEMPTS,
+			baseDelayMs: LLM_RETRY_BASE_DELAY_MS,
+			// 已收到增量内容后不再重试，避免向用户重复输出
+			shouldRetry: (error) => error instanceof LlmError && error.retryable && !received,
+		},
+	);
 }

@@ -8,6 +8,30 @@ import type { AiSummarySettings } from './types';
 /** 设置保存防抖间隔（毫秒）：合并设置页连续输入产生的多次磁盘写入 */
 const SETTINGS_SAVE_DEBOUNCE_MS = 500;
 
+/** 当前设置数据版本；数据结构不兼容变更时递增并在 migrateSettings 中补充迁移逻辑 */
+const SETTINGS_DATA_VERSION = 2;
+
+/**
+ * 迁移旧版本设置数据到当前结构。
+ * v1 → v2 仅新增字段（默认值兜底），并规范化可能损坏的数值；
+ * 后续不兼容变更在此按 fromVersion 逐步迁移。
+ */
+function migrateSettings(stored: Record<string, unknown>, fromVersion: number): AiSummarySettings {
+	void fromVersion;
+	const settings: AiSummarySettings = { ...DEFAULT_SETTINGS, ...stored };
+	// 数值字段规范化
+	if (!Number.isFinite(settings.temperature)) settings.temperature = DEFAULT_SETTINGS.temperature;
+	settings.temperature = Math.min(2, Math.max(0, settings.temperature));
+	if (!Number.isInteger(settings.maxTokens) || settings.maxTokens < 0) {
+		settings.maxTokens = DEFAULT_SETTINGS.maxTokens;
+	}
+	if (!Number.isInteger(settings.timeoutSeconds) || settings.timeoutSeconds < 1) {
+		settings.timeoutSeconds = DEFAULT_SETTINGS.timeoutSeconds;
+	}
+	if (settings.uiLanguage !== 'en') settings.uiLanguage = 'zh';
+	return settings;
+}
+
 export default class AiSummaryPlugin extends Plugin {
 	settings: AiSummarySettings = { ...DEFAULT_SETTINGS };
 	private saveTimer: number | null = null;
@@ -64,7 +88,7 @@ export default class AiSummaryPlugin extends Plugin {
 		if (this.saveTimer !== null) {
 			window.clearTimeout(this.saveTimer);
 			this.saveTimer = null;
-			void this.saveData(this.settings);
+			void this.saveData({ ...this.settings, version: SETTINGS_DATA_VERSION });
 		}
 	}
 
@@ -88,19 +112,20 @@ export default class AiSummaryPlugin extends Plugin {
 	}
 
 	async loadSettings() {
-		this.settings = Object.assign(
-			{},
-			DEFAULT_SETTINGS,
-			(await this.loadData()) as Partial<AiSummarySettings>,
-		);
+		const stored = (await this.loadData()) as (Record<string, unknown> & Partial<AiSummarySettings>) | null;
+		const storedVersion = typeof stored?.version === 'number' ? stored.version : 1;
+		const storedRecord: Record<string, unknown> = { ...(stored ?? {}) };
+		// version 字段由保存层写入与管理，不进入运行时设置对象
+		delete storedRecord.version;
+		this.settings = migrateSettings(storedRecord, storedVersion);
 	}
 
-	/** 保存设置：防抖合并短时间内的连续修改，减少磁盘写入 */
+	/** 保存设置：防抖合并短时间内的连续修改，减少磁盘写入；写入时附带数据版本号 */
 	async saveSettings(): Promise<void> {
 		if (this.saveTimer !== null) window.clearTimeout(this.saveTimer);
 		this.saveTimer = window.setTimeout(() => {
 			this.saveTimer = null;
-			void this.saveData(this.settings);
+			void this.saveData({ ...this.settings, version: SETTINGS_DATA_VERSION });
 		}, SETTINGS_SAVE_DEBOUNCE_MS);
 	}
 }

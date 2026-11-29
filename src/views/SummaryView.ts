@@ -3,13 +3,17 @@ import { t } from '../i18n';
 import type AiSummaryPlugin from '../main';
 import {
 	BilibiliError,
-	fetchBilibiliResource,
+	fetchDanmaku,
+	fetchResourceByBvid,
 	fetchSubtitleContent,
 	fetchSubtitleTracks,
+	parseBatchInputs,
 	pickSubtitleTrack,
+	resolveBvid,
 } from '../services/bilibili';
 import { getConfigError, summarizeVideo, toChatParams } from '../services/llm';
 import { saveSummaryToFile } from '../services/markdown';
+import type { SaveOutcome } from '../services/markdown';
 import { askExistingSummary } from '../ui/ConfirmModal';
 import { VIEW_TYPE_AI_SUMMARY } from '../types';
 import type {
@@ -20,7 +24,7 @@ import type {
 	VideoMeta,
 	VideoPage,
 } from '../types';
-import { CancelledError } from '../utils/net';
+import { CancelledError, throwIfCancelled } from '../utils/net';
 import { describeError, formatDuration, formatUnixDate, linkifyTimestamps, truncate } from '../utils/text';
 
 /** 各阶段状态文案（每次调用读取，保证语言切换后生效） */
@@ -45,6 +49,19 @@ function statusLabel(stage: Exclude<SummaryStage, 'idle'>): string {
 	}
 }
 
+/** 会话历史条目 */
+interface HistoryEntry {
+	title: string;
+	bvid: string;
+	path?: string;
+}
+
+/** 流式预览的刷新间隔（毫秒）：避免每个增量都触发 DOM 更新 */
+const STREAM_RENDER_INTERVAL_MS = 200;
+
+/** 会话历史上限 */
+const HISTORY_LIMIT = 8;
+
 /** “AI 总结”独立页面视图 */
 export class SummaryView extends ItemView {
 	private readonly plugin: AiSummaryPlugin;
@@ -57,6 +74,13 @@ export class SummaryView extends ItemView {
 	/** 最近一次获取的分P列表与当前分P（按 cid 标识） */
 	private pages: VideoPage[] = [];
 	private activePageCid: number | null = null;
+	/** 当前视频的弹幕采样文本（禁用或获取失败时为 null） */
+	private danmakuText: string | null = null;
+	/** 本次会话的总结历史（最新在末尾） */
+	private history: HistoryEntry[] = [];
+	/** 流式预览缓冲 */
+	private streamBuffer = '';
+	private lastStreamRenderAt = 0;
 
 	private inputEl!: HTMLInputElement;
 	private runButtonEl!: HTMLButtonElement;
@@ -65,6 +89,7 @@ export class SummaryView extends ItemView {
 	private errorEl!: HTMLElement;
 	private metaEl!: HTMLElement;
 	private previewEl!: HTMLElement;
+	private historyEl!: HTMLElement;
 
 	constructor(leaf: WorkspaceLeaf, plugin: AiSummaryPlugin) {
 		super(leaf);
@@ -153,6 +178,8 @@ export class SummaryView extends ItemView {
 		wrap.createDiv({ cls: 'aisum-preview-label', text: t('previewLabel') });
 		this.previewEl = wrap.createDiv({ cls: 'aisum-card aisum-preview' });
 		this.previewEl.hide();
+		this.historyEl = wrap.createDiv({ cls: 'aisum-card aisum-history' });
+		this.historyEl.hide();
 	}
 
 	private setStatus(stage: SummaryStage, detail?: string): void {
@@ -221,7 +248,14 @@ export class SummaryView extends ItemView {
 		container.show();
 
 		// 分P切换（多P视频）与字幕轨道切换（多轨道）
-		this.renderChips(container, pages, t('pageLabel'), (page) => page.cid === activePageCid, (page) => `P${page.page} ${truncate(page.title, 16)}`, (page) => void this.switchPage(page));
+		this.renderChips(
+			container,
+			pages,
+			t('pageLabel'),
+			(page) => page.cid === activePageCid,
+			(page) => `P${page.page} ${truncate(page.title, 16)}`,
+			(page) => void this.switchPage(page),
+		);
 		this.renderChips(
 			container,
 			tracks,
@@ -261,7 +295,22 @@ export class SummaryView extends ItemView {
 		this.previewEl.show();
 	}
 
-	/** 主流程：解析输入 → 元数据 → 字幕 → AI 总结 →（自动）保存 */
+	/** 创建流式预览处理器：节流刷新原始文本，结束后由 renderPreview 渲染为 Markdown */
+	private createStreamHandler(): (delta: string) => void {
+		this.streamBuffer = '';
+		this.previewEl.empty();
+		this.previewEl.show();
+		return (delta) => {
+			this.streamBuffer += delta;
+			const now = Date.now();
+			if (now - this.lastStreamRenderAt >= STREAM_RENDER_INTERVAL_MS) {
+				this.lastStreamRenderAt = now;
+				this.previewEl.setText(this.streamBuffer);
+			}
+		};
+	}
+
+	/** 主流程：解析输入（支持多链接批量）→ 元数据 → 字幕 → AI 总结 →（自动）保存 */
 	private async run(): Promise<void> {
 		const input = this.inputEl.value.trim();
 		if (!input) {
@@ -281,6 +330,7 @@ export class SummaryView extends ItemView {
 		this.abortController = controller;
 		this.setBusy(true);
 		this.lastResult = null;
+		this.danmakuText = null;
 		this.clearError();
 		this.metaEl.hide();
 		this.metaEl.empty();
@@ -290,23 +340,94 @@ export class SummaryView extends ItemView {
 		const notes: string[] = [];
 
 		try {
-			const { resource, subtitle, tracks } = await fetchBilibiliResource(
-				input,
-				settings.bilibiliCookie,
-				settings.subtitleLangPrefs,
-				(stage) => this.setStatus(stage),
-				controller.signal,
-			);
-			this.tracks = tracks;
-			this.pages = resource.pages;
-			this.activePageCid = resource.cid;
-			this.renderMeta(resource.meta, subtitle, tracks, resource.pages, resource.cid);
-			await this.summarizeAndFinish(resource.meta, subtitle, notes, controller.signal);
+			this.setStatus('parse');
+			// 提取全部候选（BV 号 / 短链）并展开去重；多于一个时进入批量模式
+			const candidates = parseBatchInputs(input);
+			const bvids: string[] = [];
+			for (const candidate of candidates) {
+				throwIfCancelled(controller.signal);
+				const bvid = await resolveBvid(candidate, controller.signal);
+				if (!bvids.includes(bvid)) bvids.push(bvid);
+			}
+			throwIfCancelled(controller.signal);
+
+			if (bvids.length > 1) {
+				await this.runBatch(bvids, controller.signal);
+			} else {
+				const bvid = bvids[0] ?? input;
+				const { resource, subtitle, tracks } = await fetchResourceByBvid(
+					bvid,
+					settings.bilibiliCookie,
+					settings.subtitleLangPrefs,
+					(stage) => this.setStatus(stage),
+					controller.signal,
+				);
+				this.tracks = tracks;
+				this.pages = resource.pages;
+				this.activePageCid = resource.cid;
+				this.renderMeta(resource.meta, subtitle, tracks, resource.pages, resource.cid);
+				await this.fetchDanmakuFor(resource.cid, notes, controller.signal);
+				await this.summarizeAndFinish(resource.meta, subtitle, notes, controller.signal);
+			}
 		} catch (error) {
 			this.handleTaskError(error);
 		} finally {
 			this.setBusy(false);
 			this.abortController = null;
+		}
+	}
+
+	/** 批量模式：顺序处理多个视频，单条失败不中断队列 */
+	private async runBatch(bvids: string[], signal: AbortSignal): Promise<void> {
+		const settings = this.plugin.settings;
+		const failures: string[] = [];
+		let index = 0;
+		for (const bvid of bvids) {
+			throwIfCancelled(signal);
+			index++;
+			const progress = t('batchProgressTemplate', { current: index, total: bvids.length });
+			const notes: string[] = [];
+			try {
+				const { resource, subtitle, tracks } = await fetchResourceByBvid(
+					bvid,
+					settings.bilibiliCookie,
+					settings.subtitleLangPrefs,
+					(stage) => this.setStatus(stage, progress),
+					signal,
+				);
+				this.tracks = tracks;
+				this.pages = resource.pages;
+				this.activePageCid = resource.cid;
+				this.renderMeta(resource.meta, subtitle, tracks, resource.pages, resource.cid);
+				await this.fetchDanmakuFor(resource.cid, notes, signal);
+				await this.summarizeAndFinish(resource.meta, subtitle, notes, signal);
+			} catch (error) {
+				if (error instanceof CancelledError) throw error;
+				failures.push(`${bvid}${t('errBiliMessageSuffix')}${describeError(error)}`);
+			}
+		}
+		const ok = bvids.length - failures.length;
+		if (ok === 0) {
+			this.setStatus('error', t('batchDone', { ok, total: bvids.length }));
+		} else {
+			this.setStatus('success', t('batchDone', { ok, total: bvids.length }));
+		}
+		if (failures.length > 0) {
+			this.showError(t('batchFailuresTemplate', { list: failures.join('\n') }));
+		}
+	}
+
+	/** 按设置拉取弹幕采样；失败只追加提示，不中断总结流程 */
+	private async fetchDanmakuFor(cid: number, notes: string[], signal?: AbortSignal): Promise<void> {
+		const settings = this.plugin.settings;
+		this.danmakuText = null;
+		if (!settings.includeDanmaku) return;
+		try {
+			this.setStatus('subtitle', t('statusDanmaku'));
+			this.danmakuText = await fetchDanmaku(cid, settings.bilibiliCookie, signal);
+		} catch (error) {
+			if (error instanceof CancelledError) throw error;
+			notes.push(t('danmakuFailedNote'));
 		}
 	}
 
@@ -337,6 +458,7 @@ export class SummaryView extends ItemView {
 			this.activePageCid = page.cid;
 			const subtitle = await fetchSubtitleContent(picked, controller.signal);
 			this.renderMeta(meta, subtitle, tracks, this.pages, this.activePageCid);
+			await this.fetchDanmakuFor(page.cid, notes, controller.signal);
 			await this.summarizeAndFinish(meta, subtitle, notes, controller.signal);
 		} catch (error) {
 			this.handleTaskError(error);
@@ -373,7 +495,7 @@ export class SummaryView extends ItemView {
 		}
 	}
 
-	/** 总结阶段共用流程：生成 → 时间戳链接化 → 预览 → 状态 →（自动）保存 */
+	/** 总结阶段共用流程：生成（流式可选）→ 时间戳链接化 → 预览 → 状态 →（自动）保存 → 历史 */
 	private async summarizeAndFinish(
 		meta: VideoMeta,
 		subtitle: SubtitleResult,
@@ -381,14 +503,19 @@ export class SummaryView extends ItemView {
 		signal?: AbortSignal,
 	): Promise<void> {
 		const settings = this.plugin.settings;
-		const outcome = await summarizeVideo(settings, meta, subtitle.text, (progress) => {
-			this.setStatus(
-				'summarize',
-				progress.total > 1
-					? t('statusSegmentTemplate', { current: progress.current, total: progress.total })
-					: undefined,
-			);
-		}, signal);
+		const outcome = await summarizeVideo(settings, meta, subtitle.text, {
+			onProgress: (progress) => {
+				this.setStatus(
+					'summarize',
+					progress.total > 1
+						? t('statusSegmentTemplate', { current: progress.current, total: progress.total })
+						: undefined,
+				);
+			},
+			signal,
+			onDelta: settings.streamOutput ? this.createStreamHandler() : undefined,
+			danmaku: this.danmakuText ?? undefined,
+		});
 		if (outcome.chunked) {
 			notes.push(t('chunkedNote', { count: outcome.chunkCount }));
 		}
@@ -404,8 +531,13 @@ export class SummaryView extends ItemView {
 		this.setStatus('success', t('statusDoneFull'));
 
 		if (settings.autoSave) {
-			await this.save();
+			const saved = await this.save();
+			this.history.push({ title: meta.title, bvid: meta.bvid, path: saved?.path });
+		} else {
+			this.history.push({ title: meta.title, bvid: meta.bvid });
 		}
+		if (this.history.length > HISTORY_LIMIT) this.history.shift();
+		this.renderHistory();
 	}
 
 	/** 统一处理 run/switchPage/switchTrack 的失败：取消视为中性状态，其余展示错误 */
@@ -418,9 +550,9 @@ export class SummaryView extends ItemView {
 		this.setStatus('error');
 	}
 
-	/** 保存当前总结到 Vault（检测已有总结并按设置的冲突策略处理） */
-	private async save(): Promise<void> {
-		if (!this.lastResult) return;
+	/** 保存当前总结到 Vault（检测已有总结并按设置的冲突策略处理）；返回保存结果 */
+	private async save(): Promise<SaveOutcome | null> {
+		if (!this.lastResult) return null;
 		this.saveButtonEl.disabled = true;
 		try {
 			this.setStatus('save');
@@ -431,7 +563,7 @@ export class SummaryView extends ItemView {
 			if (!outcome) {
 				this.setStatus('success', t('statusCancelledSave'));
 				new Notice(t('noticeSaveCancelled'));
-				return;
+				return null;
 			}
 			this.setStatus('success', t('statusSavedTemplate', { path: outcome.path }));
 			new Notice(t('noticeSavedTemplate', { path: outcome.path }));
@@ -439,11 +571,46 @@ export class SummaryView extends ItemView {
 			if (file instanceof TFile) {
 				await this.app.workspace.getLeaf('tab').openFile(file);
 			}
+			return outcome;
 		} catch (error) {
 			this.showError(`${t('errSavePrefix')}${describeError(error)}`);
 			this.setStatus('error');
+			return null;
 		} finally {
 			this.saveButtonEl.disabled = false;
+		}
+	}
+
+	/** 渲染本次会话历史（最新在最上）；点击打开已保存笔记或重新总结 */
+	private renderHistory(): void {
+		if (this.history.length === 0) {
+			this.historyEl.hide();
+			return;
+		}
+		const container = this.historyEl;
+		container.empty();
+		container.createEl('h3', { text: t('historyTitle') });
+		for (const entry of [...this.history].reverse()) {
+			const item = container.createEl('button', { cls: 'aisum-history-item', attr: { type: 'button' } });
+			item.createSpan({ cls: 'aisum-history-item-title', text: truncate(entry.title, 40) });
+			item.createSpan({ cls: 'aisum-history-item-hint', text: entry.path ?? t('historyRerun') });
+			item.addEventListener('click', () => void this.openHistoryEntry(entry));
+		}
+		container.show();
+	}
+
+	private async openHistoryEntry(entry: HistoryEntry): Promise<void> {
+		if (entry.path) {
+			const file = this.app.vault.getAbstractFileByPath(entry.path);
+			if (file instanceof TFile) {
+				await this.app.workspace.getLeaf('tab').openFile(file);
+				return;
+			}
+		}
+		// 未保存或文件已不存在：重新填入并总结
+		if (!this.running) {
+			this.inputEl.value = entry.bvid;
+			void this.run();
 		}
 	}
 

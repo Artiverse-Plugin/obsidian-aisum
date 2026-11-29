@@ -375,9 +375,18 @@ export async function fetchBilibiliResource(
 ): Promise<{ resource: VideoResource; subtitle: SubtitleResult; tracks: SubtitleTrack[] }> {
 	onStage?.('parse');
 	const bvid = await resolveBvid(input, signal);
+	return fetchResourceByBvid(bvid, cookie, langPrefs, onStage, signal);
+}
 
+/** 按 BV 号获取视频 + 字幕轨道列表 + 选定字幕内容（批量/单视频共用） */
+export async function fetchResourceByBvid(
+	bvid: string,
+	cookie: string,
+	langPrefs: string,
+	onStage?: (stage: 'metadata' | 'subtitle') => void,
+	signal?: AbortSignal,
+): Promise<{ resource: VideoResource; subtitle: SubtitleResult; tracks: SubtitleTrack[] }> {
 	onStage?.('metadata');
-	throwIfCancelled(signal);
 	const resource = await fetchVideoResource(bvid, cookie, signal);
 
 	onStage?.('subtitle');
@@ -392,4 +401,105 @@ export async function fetchBilibiliResource(
 	}
 	const subtitle = await fetchSubtitleContent(track, signal);
 	return { resource, subtitle, tracks };
+}
+
+/** 从输入中提取全部候选：BV 号优先，其次 b23.tv 短链；无匹配时原样返回单个输入 */
+export function parseBatchInputs(input: string): string[] {
+	const bvids = Array.from(input.matchAll(/BV[0-9A-Za-z]{10}/g), (m) => m[0]);
+	const codes = Array.from(input.matchAll(/b23\.tv\/([0-9A-Za-z]+)/gi), (m) => m[1] ?? '').filter(
+		(code) => code.length > 0,
+	);
+	const seen = new Set<string>();
+	const result: string[] = [];
+	for (const item of [...bvids, ...codes.map((code) => `https://b23.tv/${code}`)]) {
+		if (!seen.has(item)) {
+			seen.add(item);
+			result.push(item);
+		}
+	}
+	if (result.length === 0) {
+		const trimmed = input.trim();
+		return trimmed ? [trimmed] : [];
+	}
+	return result;
+}
+
+/** 解码 XML 基本实体（弹幕文本常用） */
+function decodeXmlEntities(text: string): string {
+	return text
+		.replace(/&lt;/g, '<')
+		.replace(/&gt;/g, '>')
+		.replace(/&quot;/g, '"')
+		.replace(/&#39;/g, "'")
+		.replace(/&apos;/g, "'")
+		.replace(/&amp;/g, '&');
+}
+
+/** 弹幕采样上限：超长视频弹幕可达数万条，按时间均匀采样控制提示词体积 */
+const DANMAKU_SAMPLE_LIMIT = 600;
+
+/** 解析弹幕 XML 中的 <d> 条目（导出供单元测试） */
+export function parseDanmakuXml(xml: string): { time: number; text: string }[] {
+	const items: { time: number; text: string }[] = [];
+	const pattern = /<d p="([^"]*)">([\s\S]*?)<\/d>/g;
+	let match = pattern.exec(xml);
+	while (match) {
+		const text = decodeXmlEntities((match[2] ?? '').trim());
+		if (text) {
+			const time = Number((match[1] ?? '').split(',')[0] ?? 0);
+			items.push({ time: Number.isFinite(time) ? time : 0, text });
+		}
+		match = pattern.exec(xml);
+	}
+	return items;
+}
+
+/** 拉取弹幕（Cookie 可选）并按时长均匀采样为带时间戳文本 */
+export async function fetchDanmaku(cid: number, cookie: string, signal?: AbortSignal): Promise<string> {
+	const { status, text: xml } = await fetchTextWithRetry(
+		`https://api.bilibili.com/x/v1/dm/list.so?oid=${cid}`,
+		bilibiliHeaders(cookie),
+		t('errDanmakuRequest'),
+		signal,
+	);
+	if (status < 200 || status >= 300) {
+		throw new BilibiliError(`${t('errDanmakuRequest')}（HTTP ${status}）`);
+	}
+	const items = parseDanmakuXml(xml);
+	if (items.length === 0) {
+		throw new BilibiliError(t('errDanmakuEmpty'));
+	}
+	items.sort((a, b) => a.time - b.time);
+	const sampled: { time: number; text: string }[] = [];
+	if (items.length <= DANMAKU_SAMPLE_LIMIT) {
+		sampled.push(...items);
+	} else {
+		const step = items.length / DANMAKU_SAMPLE_LIMIT;
+		for (let i = 0; i < DANMAKU_SAMPLE_LIMIT; i++) {
+			const item = items[Math.floor(i * step)];
+			if (item) sampled.push(item);
+		}
+	}
+	return sampled.map((item) => `[${formatSubtitleTimestamp(item.time)}] ${item.text}`).join('\n');
+}
+
+/** 校验 Bilibili Cookie 登录态（nav 接口；-101 表示未登录） */
+export async function checkCookieLogin(cookie: string, signal?: AbortSignal): Promise<boolean> {
+	const { status, text: rawText } = await fetchTextWithRetry(
+		'https://api.bilibili.com/x/web-interface/nav',
+		bilibiliHeaders(cookie),
+		t('errBiliNetwork'),
+		signal,
+	);
+	if (status < 200 || status >= 300) {
+		throw new BilibiliError(t('errBiliHttp', { status }));
+	}
+	const json = safeParseJson(rawText);
+	const code = asNumber(pick(json, 'code'));
+	if (code === -101) return false;
+	if (code !== 0) {
+		throw new BilibiliError(mapApiError(code, asString(pick(json, 'message'))));
+	}
+	const isLogin = pick(json, 'data.isLogin');
+	return isLogin === 1 || isLogin === true;
 }

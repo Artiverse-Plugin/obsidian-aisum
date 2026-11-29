@@ -1,9 +1,11 @@
 import { App, Notice, PluginSettingTab, Setting } from 'obsidian';
 import { setLocale, t } from './i18n';
 import type AiSummaryPlugin from './main';
+import { checkCookieLogin } from './services/bilibili';
 import { testConnection, toChatParams } from './services/llm';
 import { DEFAULT_SETTINGS } from './types';
 import type { ConflictStrategy } from './types';
+import { describeError } from './utils/text';
 
 // 示例值以常量形式引用（默认配置与占位提示共用）
 const EXAMPLE_BASE_URL = DEFAULT_SETTINGS.apiBaseUrl;
@@ -217,6 +219,16 @@ export class AiSummarySettingTab extends PluginSettingTab {
 		});
 
 		new Setting(containerEl)
+			.setName(t('settingsStreamOutput'))
+			.setDesc(t('settingsStreamOutputDesc'))
+			.addToggle((toggle) =>
+				toggle.setValue(settings.streamOutput).onChange(async (value) => {
+					this.plugin.settings.streamOutput = value;
+					await this.plugin.saveSettings();
+				}),
+			);
+
+		new Setting(containerEl)
 			.setName(t('settingsTestApi'))
 			.setDesc(t('settingsTestApiDesc'))
 			.addButton((button) =>
@@ -276,6 +288,16 @@ export class AiSummarySettingTab extends PluginSettingTab {
 				await this.plugin.saveSettings();
 			},
 		});
+
+		new Setting(containerEl)
+			.setName(t('settingsDanmaku'))
+			.setDesc(t('settingsDanmakuDesc'))
+			.addToggle((toggle) =>
+				toggle.setValue(settings.includeDanmaku).onChange(async (value) => {
+					this.plugin.settings.includeDanmaku = value;
+					await this.plugin.saveSettings();
+				}),
+			);
 	}
 
 	private renderOutputSection(containerEl: HTMLElement): void {
@@ -356,5 +378,29 @@ export class AiSummarySettingTab extends PluginSettingTab {
 						await this.plugin.saveSettings();
 					});
 			});
+
+		new Setting(containerEl)
+			.setName(t('settingsCheckCookie'))
+			.setDesc(t('settingsCheckCookieDesc'))
+			.addButton((button) =>
+				button.setButtonText(t('btnTest')).onClick(async () => {
+					const cookie = this.plugin.settings.bilibiliCookie.trim();
+					if (!cookie) {
+						new Notice(t('noticeCookieEmpty'));
+						return;
+					}
+					button.setDisabled(true);
+					button.setButtonText(t('btnTesting'));
+					try {
+						const loggedIn = await checkCookieLogin(cookie);
+						new Notice(loggedIn ? t('noticeCookieOk') : t('noticeCookieInvalid'), 8000);
+					} catch (error) {
+						new Notice(`${t('noticeTestFail')}${describeError(error)}`, 8000);
+					} finally {
+						button.setDisabled(false);
+						button.setButtonText(t('btnTest'));
+					}
+				}),
+			);
 	}
 }

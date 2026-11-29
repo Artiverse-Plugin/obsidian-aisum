@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
 	extractJsonAfterMarker,
 	parseB23Code,
+	parseBatchInputs,
 	parseBvidFromInput,
+	parseDanmakuXml,
 	pickSubtitleTrack,
 	toVideoMeta,
 } from './bilibili';
@@ -96,6 +98,40 @@ describe('toVideoMeta', () => {
 		expect(resource?.meta.author).toBe('未知作者');
 		expect(resource?.meta.bvid).toBe('BV1abcDEFghi');
 		expect(resource?.meta.url).toBe('https://www.bilibili.com/video/BV1abcDEFghi/');
+	});
+});
+
+describe('parseBatchInputs', () => {
+	it('提取多个 BV 号并去重', () => {
+		expect(parseBatchInputs('BV1abcDEFghi 和 BV1abcDEFghi 还有 BV1xyzWVUTsr')).toEqual([
+			'BV1abcDEFghi',
+			'BV1xyzWVUTsr',
+		]);
+	});
+	it('提取 b23 短链（大小写不敏感）', () => {
+		expect(parseBatchInputs('https://b23.tv/abc123 https://B23.TV/xyz789')).toEqual([
+			'https://b23.tv/abc123',
+			'https://b23.tv/xyz789',
+		]);
+	});
+	it('无匹配时原样返回单个输入', () => {
+		expect(parseBatchInputs('随便一段文字')).toEqual(['随便一段文字']);
+	});
+	it('空输入返回空数组', () => {
+		expect(parseBatchInputs('   ')).toEqual([]);
+	});
+});
+
+describe('parseDanmakuXml', () => {
+	it('解析时间与文本并解码 XML 实体，跳过空条目', () => {
+		const xml = '<i><d p="12.5,1,25,0,0,0,0">A&amp;B&lt;C</d><d p="65,1">正常</d><d p="30,1"></d></i>';
+		expect(parseDanmakuXml(xml)).toEqual([
+			{ time: 12.5, text: 'A&B<C' },
+			{ time: 65, text: '正常' },
+		]);
+	});
+	it('无条目返回空数组', () => {
+		expect(parseDanmakuXml('<i></i>')).toEqual([]);
 	});
 });
 

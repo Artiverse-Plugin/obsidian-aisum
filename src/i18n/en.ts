@@ -18,7 +18,7 @@ export const en: Messages = {
 	// View
 	viewTitle: 'AI Video Summary',
 	viewHint:
-		'Paste a Bilibili video link or BV id; the plugin fetches subtitles, generates a structured summary and saves it as a Markdown note.',
+		'Paste one or more Bilibili video links or BV ids; the plugin fetches subtitles, generates structured summaries in batches and saves them as Markdown notes.',
 	btnStart: 'Summarize',
 	btnCancelTask: 'Cancel',
 	btnSave: 'Save to vault',
@@ -57,6 +57,35 @@ export const en: Messages = {
 	chunkedNote:
 		'The subtitle is long ({{count}} segments); key points were distilled per segment and merged into the final summary.',
 	errPageNoSubtitle: 'No subtitles available for this part (CC/AI subtitles may not exist yet)',
+
+	// Batch summarization
+	batchProgressTemplate: '({{current}}/{{total}})',
+	batchDone: 'Batch complete: {{ok}}/{{total}} succeeded',
+	batchFailuresTemplate: 'The following videos failed:\n{{list}}',
+
+	// Streaming output
+	settingsStreamOutput: 'Streaming output',
+	settingsStreamOutputDesc:
+		'Show the summary as it is generated (requires a streaming-capable provider; falls back to a single response automatically)',
+
+	// Danmaku
+	statusDanmaku: 'Fetching danmaku…',
+	danmakuSectionHeader:
+		'[Below is a sample of viewer danmaku (bullet comments). Use it only as supplementary context about viewer reactions; do not treat it as video content or subtitles]',
+	danmakuFailedNote: 'Failed to fetch danmaku; this summary does not include danmaku information.',
+	errDanmakuRequest: 'Failed to fetch danmaku',
+	errDanmakuEmpty: 'Danmaku content is empty (the API structure may have changed, or the video has none)',
+
+	// Cookie check
+	settingsCheckCookie: 'Test cookie',
+	settingsCheckCookieDesc: 'Verify whether the configured Bilibili cookie is a valid login',
+	noticeCookieOk: 'Cookie is valid: logged in',
+	noticeCookieInvalid: 'Cookie is invalid or not logged in',
+	noticeCookieEmpty: 'Fill in the Bilibili cookie above first',
+
+	// Session history
+	historyTitle: 'Session history',
+	historyRerun: 'Not saved (click to summarize again)',
 
 	// Modals
 	conflictTitle: 'File already exists',
@@ -164,6 +193,9 @@ export const en: Messages = {
 	settingsSubtitlePrefs: 'Subtitle language priority',
 	settingsSubtitlePrefsDesc:
 		'Comma-separated language codes by priority; empty = first available track',
+	settingsDanmaku: 'Danmaku-assisted summary',
+	settingsDanmakuDesc:
+		'Fetch a sample of video danmaku and provide it to the model as supplementary material (experimental; danmaku is treated as viewer reactions only)',
 	settingsOutput: 'Output',
 	settingsOutputDir: 'Output folder',
 	settingsOutputDirDesc:

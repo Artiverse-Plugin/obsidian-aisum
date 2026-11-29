@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getConfigError, splitTranscript } from './llm';
+import { extractSseDelta, getConfigError, splitTranscript } from './llm';
 import type { ChatParams } from './llm';
 
 describe('splitTranscript', () => {
@@ -31,5 +31,23 @@ describe('getConfigError', () => {
 		expect(getConfigError({ ...base, baseUrl: ' ' })).toContain('Base URL');
 		expect(getConfigError({ ...base, apiKey: '' })).toContain('API Key');
 		expect(getConfigError({ ...base, model: '' })).toContain('Model');
+	});
+});
+
+describe('extractSseDelta', () => {
+	it('解析 data 行的增量文本', () => {
+		expect(extractSseDelta('data: {"choices":[{"delta":{"content":"你"}}]}')).toBe('你');
+	});
+	it('多行事件累计增量', () => {
+		const event =
+			'data: {"choices":[{"delta":{"content":"a"}}]}\ndata: {"choices":[{"delta":{"content":"b"}}]}';
+		expect(extractSseDelta(event)).toBe('ab');
+	});
+	it('兼容 CRLF 并忽略 [DONE] 与非 data 行', () => {
+		const event = 'data: {"choices":[{"delta":{"content":"x"}}]}\r\ndata: [DONE]\r\n: keep-alive';
+		expect(extractSseDelta(event)).toBe('x');
+	});
+	it('非 JSON payload 返回空', () => {
+		expect(extractSseDelta('data: not-json')).toBe('');
 	});
 });

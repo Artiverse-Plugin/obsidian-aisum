@@ -498,6 +498,61 @@ body.theme-dark .aisum-conflict-buttons {
 	font-weight: 500;
 }
 
+/* ---------- 会话历史 ---------- */
+
+.aisum-history {
+	padding: 14px 16px 6px;
+}
+
+.aisum-history h3 {
+	border-bottom: 1px solid var(--background-modifier-border);
+	font-size: 13px;
+	font-weight: 600;
+	margin: 0 0 4px;
+	padding-bottom: 10px;
+}
+
+.aisum-history-item {
+	align-items: center;
+	background: none;
+	border: none;
+	border-bottom: 1px solid var(--background-modifier-border);
+	color: var(--text-normal);
+	cursor: pointer;
+	display: flex;
+	gap: 12px;
+	justify-content: space-between;
+	padding: 8px 0;
+	text-align: left;
+	width: 100%;
+}
+
+.aisum-history-item:last-child {
+	border-bottom: none;
+}
+
+.aisum-history-item:hover {
+	color: var(--aisum-accent);
+}
+
+.aisum-history-item-title {
+	flex: 1;
+	min-width: 0;
+	word-break: break-all;
+}
+
+.aisum-history-item-hint {
+	color: var(--text-faint);
+	flex: 0 1 auto;
+	font-size: 12px;
+	text-align: right;
+	word-break: break-all;
+}
+
+.aisum-history-item:hover .aisum-history-item-hint {
+	color: var(--aisum-accent);
+}
+
 /* ---------- 动效 ---------- */
 
 @keyframes aisum-rise {
