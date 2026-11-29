@@ -1,4 +1,5 @@
-import { normalizePath, TFile, TFolder, type App } from 'obsidian';
+import { normalizePath, TAbstractFile, TFile, TFolder, type App } from 'obsidian';
+import { t } from '../i18n';
 import type { AiSummarySettings, SummaryResult, VideoMeta } from '../types';
 import {
 	escapeYaml,
@@ -12,9 +13,12 @@ import {
 
 export type ConflictChoice = 'overwrite' | 'timestamp' | 'cancel';
 
+/** 检测到同视频已有总结时的选择：更新最新一份 / 另存为新文件 / 取消 */
+export type ExistingSummaryChoice = 'update' | 'new' | 'cancel';
+
 export interface SaveOptions {
-	/** 冲突策略为“询问”时，由调用方提供询问交互（参数为目标文件路径）；未提供时回退为追加时间戳 */
-	resolveConflict?: (targetPath: string) => Promise<ConflictChoice>;
+	/** 检测到同视频已有总结时的交互：参数为最新一份的路径与总数；未提供时按策略静默处理 */
+	resolveExistingSummary?: (latestPath: string, count: number) => Promise<ExistingSummaryChoice>;
 }
 
 export interface SaveOutcome {
@@ -50,7 +54,7 @@ async function ensureFolder(app: App, dir: string): Promise<void> {
 		const existing = app.vault.getAbstractFileByPath(normalized);
 		if (existing instanceof TFolder) continue;
 		if (existing) {
-			throw new Error(`输出目录路径被同名文件占用：${normalized}`);
+			throw new Error(t('errFolderOccupied', { path: normalized }));
 		}
 		try {
 			await app.vault.createFolder(normalized);
@@ -76,6 +80,7 @@ function buildFrontmatter(meta: VideoMeta, settings: AiSummarySettings): string 
 		...(meta.publishDate > 0 ? [`pubdate: ${formatUnixDate(meta.publishDate)}`] : []),
 		...(meta.duration > 0 ? [`duration_seconds: ${Math.max(0, Math.floor(meta.duration))}`] : []),
 		`duration: "${escapeYaml(formatDuration(meta.duration))}"`,
+		`cover: "${escapeYaml(meta.cover)}"`,
 		`url: "${escapeYaml(meta.url)}"`,
 		`created: "${escapeYaml(formatDateTime(new Date()))}"`,
 		`model: "${escapeYaml(settings.model)}"`,
@@ -89,7 +94,7 @@ function buildFrontmatter(meta: VideoMeta, settings: AiSummarySettings): string 
 	return lines.join('\n');
 }
 
-/** 组装完整 Markdown 内容；字幕缺失等限制说明以引用块写入正文 */
+/** 组装完整 Markdown 内容；封面可选嵌入，字幕缺失等限制说明以引用块写入正文 */
 export function buildMarkdown(
 	meta: VideoMeta,
 	summary: string,
@@ -100,20 +105,61 @@ export function buildMarkdown(
 	if (settings.writeFrontmatter) {
 		parts.push(buildFrontmatter(meta, settings));
 	}
+	const cover = meta.cover.trim();
+	if (settings.embedCover && cover) {
+		parts.push(`![${t('coverAlt')}](${cover})`);
+	}
 	parts.push(`# ${meta.title}`);
 	parts.push(summary.trim());
 	for (const note of notes) {
-		parts.push(`> 注意：${note}`);
+		parts.push(`> ${t('notePrefix')}${note}`);
 	}
-	parts.push('## 标签');
+	parts.push(`## ${t('tagsHeading')}`);
 	parts.push(SUMMARY_TAGS.map((tag) => `#${tag}`).join(' '));
 	return `${parts.join('\n\n')}\n`;
+}
+
+/** 同视频总结文件的时间戳变体后缀（不含 base 后的连字符）：YYYYMMDD-HHmmss(-序号) */
+const SUMMARY_SUFFIX_PATTERN = /^([0-9]{8}-[0-9]{6}(-\d+)?)$/;
+
+/**
+ * 匹配同视频已有总结的文件名：精确 base.md 或 base-时间戳(-序号).md 变体。
+ * 返回按生成时间降序（最新在前）：时间戳变体按后缀比较，无后缀的 base.md 视为最早。
+ * 导出供单元测试。
+ */
+export function matchExistingSummaryNames(names: string[], base: string): string[] {
+	const prefix = `${base}-`;
+	const exactName = `${base}.md`;
+	const matched = names.filter((name) => {
+		if (!name.endsWith('.md')) return false;
+		if (name === exactName) return true;
+		if (!name.startsWith(prefix)) return false;
+		return SUMMARY_SUFFIX_PATTERN.test(name.slice(prefix.length, -3));
+	});
+	// 后缀键降序；base.md（无后缀，必然最早创建）排在最后
+	return matched.sort((a, b) => {
+		const keyA = a === exactName ? '' : a.slice(prefix.length, -3);
+		const keyB = b === exactName ? '' : b.slice(prefix.length, -3);
+		return keyA < keyB ? 1 : -1;
+	});
+}
+
+/** 在输出目录中查找同视频已有总结（最新在前） */
+async function findExistingSummaries(app: App, dir: string, base: string): Promise<TFile[]> {
+	const folder = dir ? app.vault.getAbstractFileByPath(normalizePath(dir)) : app.vault.getRoot();
+	if (!(folder instanceof TFolder)) return [];
+	const files = folder.children.filter(
+		(child): child is TFile => child instanceof TFile && matchExistingSummaryNames([child.name], base).length > 0,
+	);
+	files.sort((a, b) => (a.name < b.name ? 1 : -1));
+	return files;
 }
 
 /**
  * 保存总结到 Vault。
  * - 目录不存在时逐级创建
- * - 冲突策略：追加时间戳 / 覆盖 / 询问（询问需提供 resolveConflict）
+ * - 检测到同视频已有总结时：覆盖策略直接更新最新一份；提供 resolveExistingSummary 时询问更新/另存
+ * - 新建路径的同名冲突：覆盖 / 追加时间戳（时间戳仍冲突时追加序号，绝不静默覆盖）
  * - 返回 null 表示用户选择取消
  */
 export async function saveSummaryToFile(
@@ -126,22 +172,48 @@ export async function saveSummaryToFile(
 	await ensureFolder(app, dir);
 
 	const base = buildBaseName(result.meta);
-	let path = filePathFor(dir, base);
-	let existing = app.vault.getAbstractFileByPath(normalizePath(path));
 
-	if (existing) {
-		let choice: ConflictChoice;
+	// 检测同视频已有总结，提供更新入口，避免重复笔记堆积
+	const existingFiles = await findExistingSummaries(app, dir, base);
+	const newest = existingFiles[0];
+	let pickedNew = false;
+	if (newest) {
+		let choice: ExistingSummaryChoice;
 		if (settings.conflictStrategy === 'overwrite') {
-			choice = 'overwrite';
-		} else if (settings.conflictStrategy === 'timestamp') {
-			choice = 'timestamp';
-		} else if (options.resolveConflict) {
-			choice = await options.resolveConflict(path);
+			choice = 'update';
+		} else if (options.resolveExistingSummary) {
+			choice = await options.resolveExistingSummary(normalizePath(newest.path), existingFiles.length);
 		} else {
-			choice = 'timestamp';
+			choice = 'new';
 		}
 		if (choice === 'cancel') return null;
-		if (choice === 'timestamp') {
+		if (choice === 'update') {
+			const content = buildMarkdown(result.meta, result.summary, settings, result.notes);
+			await app.vault.modify(newest, content);
+			return { path: normalizePath(newest.path), action: 'overwritten' };
+		}
+		pickedNew = true;
+	}
+
+	let path: string;
+	let existing: TAbstractFile | null;
+	if (pickedNew) {
+		// 明确选择“另存为新文件”：无论策略如何都用全新时间戳名，避免覆盖
+		const stamp = withTimestampSuffix(base, new Date());
+		path = filePathFor(dir, stamp);
+		existing = app.vault.getAbstractFileByPath(normalizePath(path));
+		for (let seq = 2; existing && seq < 100; seq++) {
+			path = filePathFor(dir, `${stamp}-${seq}`);
+			existing = app.vault.getAbstractFileByPath(normalizePath(path));
+		}
+		if (existing) {
+			throw new Error(t('errNoUniqueName'));
+		}
+	} else {
+		path = filePathFor(dir, base);
+		existing = app.vault.getAbstractFileByPath(normalizePath(path));
+		if (existing && settings.conflictStrategy !== 'overwrite') {
+			// 同名冲突（非覆盖策略）：追加时间戳生成新名
 			const stamp = withTimestampSuffix(base, new Date());
 			path = filePathFor(dir, stamp);
 			existing = app.vault.getAbstractFileByPath(normalizePath(path));
@@ -151,9 +223,10 @@ export async function saveSummaryToFile(
 				existing = app.vault.getAbstractFileByPath(normalizePath(path));
 			}
 			if (existing) {
-				throw new Error('无法生成不冲突的保存文件名，请清理输出目录后重试');
+				throw new Error(t('errNoUniqueName'));
 			}
 		}
+		// 覆盖策略且同名文件存在：existing 保留，走下方 modify 分支
 	}
 
 	const content = buildMarkdown(result.meta, result.summary, settings, result.notes);

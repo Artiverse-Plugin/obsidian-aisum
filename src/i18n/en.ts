@@ -1,0 +1,196 @@
+import type { Messages } from './zh';
+
+/** English messages; every key must mirror zh.ts (enforced by the Messages type) */
+export const en: Messages = {
+	// Common
+	cancel: 'Cancel',
+	cancelledMsg: 'Task cancelled',
+	unknownDate: 'Unknown',
+	untitledAuthor: 'Unknown author',
+
+	// Commands & entries
+	ribbonTooltip: 'Open AI Summary',
+	cmdOpenView: 'Open AI summary view',
+	cmdClipboard: 'Summarize Bilibili link from clipboard',
+	noticeClipboardEmpty: 'No usable link found in the clipboard',
+	noticeClipboardReadFail: 'Could not read the clipboard; paste the link manually',
+
+	// View
+	viewTitle: 'AI Video Summary',
+	viewHint:
+		'Paste a Bilibili video link or BV id; the plugin fetches subtitles, generates a structured summary and saves it as a Markdown note.',
+	btnStart: 'Summarize',
+	btnCancelTask: 'Cancel',
+	btnSave: 'Save to vault',
+	previewLabel: 'Result preview',
+	statusIdle: 'Idle',
+	statusParse: 'Parsing input…',
+	statusMetadata: 'Fetching video metadata…',
+	statusSubtitle: 'Fetching subtitles…',
+	statusSummarize: 'Summarizing…',
+	statusSave: 'Saving…',
+	statusDone: 'Done',
+	statusCancelled: 'Cancelled',
+	statusFailed: 'Failed',
+	statusSegmentTemplate: '(segment {{current}}/{{total}})',
+	statusDoneFull: 'Summary ready',
+	statusSavedTemplate: 'Summary ready, saved to {{path}}',
+	statusCancelledSave: 'Summary ready (save cancelled)',
+	metaAuthor: 'Author',
+	metaDuration: 'Duration',
+	metaPublish: 'Published',
+	metaBvid: 'BV id',
+	metaSubtitle: 'Subtitles',
+	metaLink: 'Link',
+	subtitleInfoTemplate: '{{doc}} ({{count}} lines)',
+	subtitleInfoPlainTemplate: '{{count}} lines',
+	pageLabel: 'Parts',
+	trackLabel: 'Tracks',
+	chipAiSuffix: '· AI',
+	chipCcSuffix: '· CC',
+	errEmptyInput: 'Enter a Bilibili video link or BV id',
+	errEmptyInputStatus: 'Enter a video link or BV id',
+	errConfigPrefix: 'Complete the AI API configuration: ',
+	errSavePrefix: 'Save failed: ',
+	noticeSavedTemplate: 'AI summary saved to {{path}}',
+	noticeSaveCancelled: 'Save cancelled',
+	chunkedNote:
+		'The subtitle is long ({{count}} segments); key points were distilled per segment and merged into the final summary.',
+	errPageNoSubtitle: 'No subtitles available for this part (CC/AI subtitles may not exist yet)',
+
+	// Modals
+	conflictTitle: 'File already exists',
+	conflictPrompt: 'The target file exists. Choose how to save:',
+	btnOverwriteSave: 'Overwrite',
+	btnTimestampSave: 'Save with timestamp',
+	existingTitle: 'Existing summary found',
+	existingPromptTemplate: 'This video already has {{count}} summaries. Latest:',
+	btnUpdateLatest: 'Update the latest one',
+	btnNewFile: 'Save as a new file',
+
+	// Save & note
+	notePrefix: 'Note: ',
+	tagsHeading: 'Tags',
+	coverAlt: 'Cover',
+	errFolderOccupied: 'The output folder path is occupied by a file with the same name: {{path}}',
+	errNoUniqueName: 'Could not generate a conflict-free file name; clean up the output folder and retry',
+
+	// Bilibili service
+	errInputEmpty: 'Enter a Bilibili video link or BV id',
+	errB23Resolve: 'Failed to resolve the b23.tv short link',
+	errB23NotVideo: 'The short link does not point to a Bilibili video page; cannot parse a BV id',
+	errNoBvid: 'Could not parse a BV id; paste a full video link or a plain BV id',
+	errBiliNetwork: 'Bilibili network request failed',
+	errBiliPageRequest: 'Failed to request the video page',
+	errSubtitleDownload: 'Failed to download subtitle content',
+	errBiliUnparseable: 'Bilibili returned unparseable content (HTTP {{status}})',
+	errBiliHttp: 'Bilibili request failed (HTTP {{status}})',
+	errRiskControl:
+		'Blocked by Bilibili risk control. Retry later, or configure a Bilibili cookie in the settings and try again',
+	errVideoNotFound: 'The video does not exist or has been removed',
+	errVideoPrivate: 'The video is visible only to its uploader',
+	errBiliBadRequest: 'Bilibili request error{{message}}',
+	errBiliGeneric: 'Bilibili API error (code={{code}}){{message}}',
+	errBiliMessageSuffix: ': ',
+	errMetaParseApi: 'Could not parse video metadata from the API response; its structure may have changed',
+	errBiliPageBlocked: 'The video page returned abnormal content; it may be blocked by risk control',
+	errMetaParsePage: 'Could not parse video metadata from the page; its structure may have changed',
+	errBiliBothFailed: '{{api}}; the page fallback also failed: {{page}}',
+	errNoSubtitle:
+		'No usable subtitles. Possible reasons: the video has no CC subtitles; AI subtitles require a logged-in cookie (configure one in the settings and retry); or the API returned no subtitle list.',
+	errTrackPick: 'Failed to pick a subtitle track; the API data looks abnormal',
+	errSubtitleEmpty: 'Subtitle content is empty (the API structure may have changed, or subtitles are not generated yet)',
+
+	// LLM service
+	errNoBaseUrl: 'API base URL is not configured; set it in the plugin settings',
+	errNoApiKey: 'API key is not configured; set it in the plugin settings',
+	errNoModel: 'Model is not configured; set it in the plugin settings',
+	errLlmNetwork: 'AI API network request failed',
+	errTimeout: 'Request timed out after {{seconds}} s; increase the timeout in the settings',
+	errAuth: 'Authentication failed ({{status}}): invalid API key or no permission{{message}}',
+	errNotFound404:
+		'Endpoint not found (404): check the API base URL (usually ends with /v1){{message}}',
+	errRateLimit: 'Rate limited or quota exceeded (429){{message}}',
+	errServer: 'AI server error ({{status}}); retry later{{message}}',
+	errLlmStatus: 'AI API returned status {{status}}{{message}}',
+	errLlmUnparseable: 'AI API returned unparseable content (HTTP {{status}}): {{body}}',
+	errEmptyContentServer: 'Model returned empty content: {{message}}',
+	errEmptyContent: 'Model returned empty content; check the model name',
+	errSubtitleEmptyLlm: 'Subtitle is empty; nothing to summarize',
+	errDistillEmpty: 'Distilled segments are empty; cannot merge',
+	llmSystemSummary:
+		'You are a professional video summary assistant. Summarize only from the provided material, never invent information, and mark missing parts with "(not mentioned in subtitles)".',
+	llmSystemDistill:
+		'You are a subtitle key-point extractor. Extract key points only from the provided subtitles without inventing information or adding opinions.',
+	llmDistillUserTemplate:
+		'Below is part {{index}}/{{total}} of the subtitles for the video "{{title}}". Extract key points for this part in {{language}}: one point per line starting with "- ", keeping key figures, terms and conclusions.\n\n{{chunk}}',
+	llmChunkedPrefix:
+		'[The subtitle is long; below are its key points distilled in order. Generate the final summary based on them]',
+	llmTestUser: 'Reply with exactly: OK',
+
+	// Settings
+	settingsGeneral: 'General',
+	settingsUiLanguage: 'Interface language',
+	settingsUiLanguageDesc:
+		'Switch the wording of the settings and summary views; command names take full effect after restarting Obsidian',
+	langZh: '中文',
+	langEn: 'English',
+	settingsApi: 'API service',
+	settingsBaseUrl: 'API base URL',
+	settingsBaseUrlDesc: 'Address of an OpenAI-compatible endpoint from any provider',
+	settingsApiKey: 'API key',
+	settingsApiKeyDesc: 'Stored only in local data.json; never uploaded or logged',
+	settingsApiKeyPlaceholder: 'Paste your API key here',
+	settingsModel: 'Model',
+	settingsModelDesc: 'Model ID as provided by your provider',
+	settingsTemperature: 'Temperature',
+	settingsTemperatureDesc: 'Sampling temperature, 0-2, default 0.3',
+	settingsMaxTokens: 'Max tokens',
+	settingsMaxTokensDesc: 'Max tokens per reply; 0 means no limit',
+	settingsTimeout: 'Timeout (seconds)',
+	settingsTimeoutDesc: 'Per-request AI timeout',
+	settingsTestApi: 'Test API connection',
+	settingsTestApiDesc: 'Send a minimal request to verify the base URL, key and model',
+	btnTest: 'Test',
+	btnTesting: 'Testing…',
+	noticeTestOk: 'API connection OK. Model replied: {{reply}}',
+	noticeTestFail: 'API connection failed: ',
+	settingsSummary: 'Summary settings',
+	settingsPrompt: 'Summary prompt template',
+	settingsPromptDesc:
+		'Supported placeholders: {{title}} video title, {{author}} author, {{language}} language, {{subtitle}} subtitle content, {{url}} video link, {{bvid}} BV id, {{duration}} duration, {{pubdate}} publish date',
+	settingsSummaryLang: 'Summary language',
+	settingsSummaryLangDesc: 'Language for the generated summary',
+	settingsSubtitlePrefs: 'Subtitle language priority',
+	settingsSubtitlePrefsDesc:
+		'Comma-separated language codes by priority; empty = first available track',
+	settingsOutput: 'Output',
+	settingsOutputDir: 'Output folder',
+	settingsOutputDirDesc:
+		'Relative to the vault root; created if missing; empty = vault root',
+	settingsFrontmatter: 'Write frontmatter',
+	settingsFrontmatterDesc: 'Write video metadata (title, link, author…) at the top of the note',
+	settingsEmbedCover: 'Embed cover image',
+	settingsEmbedCoverDesc:
+		'Embed the video cover under the note title (remote image; loads online in reading view)',
+	settingsAutoSave: 'Auto save',
+	settingsAutoSaveDesc:
+		'Save to the vault automatically when done; otherwise use "Save to vault"',
+	settingsConflict: 'File conflict strategy',
+	settingsConflictDesc: 'How to handle when the target file already exists',
+	conflictOverwrite: 'Overwrite',
+	conflictTimestamp: 'Append timestamp',
+	conflictAsk: 'Ask',
+	settingsBilibili: 'Bilibili',
+	settingsCookie: 'Bilibili cookie (optional)',
+	settingsCookieDesc:
+		'Paste the cookie header from your browser to access login-only content such as AI subtitles; stored locally only, optional',
+	settingsCookiePlaceholder: 'Paste the cookie header from your browser',
+
+	// Input validation
+	validationNumber: 'Enter a valid number',
+	validationInteger: 'Enter an integer',
+	validationMaxTemplate: 'Must be at most {{max}}',
+	validationMinTemplate: 'Must be at least {{min}}',
+	validationUrl: 'Should start with http:// or https:// (usually ends with /v1)',
+};

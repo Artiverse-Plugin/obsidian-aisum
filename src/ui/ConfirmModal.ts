@@ -1,29 +1,37 @@
 import { Modal, type App } from 'obsidian';
-import type { ConflictChoice } from '../services/markdown';
+import { t } from '../i18n';
+import type { ExistingSummaryChoice } from '../services/markdown';
 
-/** 文件冲突询问弹窗：覆盖 / 追加时间戳 / 取消 */
-export class ConflictModal extends Modal {
-	private readonly targetPath: string;
-	private readonly onChoice: (choice: ConflictChoice) => void;
+/** 已有总结询问弹窗：更新最新一份 / 另存为新文件 / 取消 */
+export class ExistingSummaryModal extends Modal {
+	private readonly latestPath: string;
+	private readonly count: number;
+	private readonly onChoice: (choice: ExistingSummaryChoice) => void;
 	private settled = false;
 
-	constructor(app: App, targetPath: string, onChoice: (choice: ConflictChoice) => void) {
+	constructor(
+		app: App,
+		latestPath: string,
+		count: number,
+		onChoice: (choice: ExistingSummaryChoice) => void,
+	) {
 		super(app);
-		this.targetPath = targetPath;
+		this.latestPath = latestPath;
+		this.count = count;
 		this.onChoice = onChoice;
 	}
 
 	onOpen(): void {
-		this.titleEl.setText('文件已存在');
+		this.titleEl.setText(t('existingTitle'));
 		this.contentEl.createDiv({
-			text: '目标文件已存在，选择保存方式：',
+			text: t('existingPromptTemplate', { count: this.count }),
 		});
 		this.contentEl.createDiv({
 			cls: 'aisum-conflict-path',
-			text: this.targetPath,
+			text: this.latestPath,
 		});
 		const buttons = this.contentEl.createDiv({ cls: 'aisum-conflict-buttons' });
-		const add = (text: string, cls: string, choice: ConflictChoice, isCta = false): void => {
+		const add = (text: string, cls: string, choice: ExistingSummaryChoice, isCta = false): void => {
 			const button = buttons.createEl('button', { text, cls });
 			if (isCta) button.addClass('mod-cta');
 			button.addEventListener('click', () => {
@@ -32,9 +40,9 @@ export class ConflictModal extends Modal {
 				this.onChoice(choice);
 			});
 		};
-		add('覆盖保存', 'aisum-conflict-overwrite', 'overwrite');
-		add('追加时间戳保存', 'aisum-conflict-timestamp', 'timestamp', true);
-		add('取消', 'aisum-conflict-cancel', 'cancel');
+		add(t('btnUpdateLatest'), 'aisum-existing-update', 'update', true);
+		add(t('btnNewFile'), 'aisum-existing-new', 'new');
+		add(t('cancel'), 'aisum-existing-cancel', 'cancel');
 	}
 
 	onClose(): void {
@@ -47,10 +55,13 @@ export class ConflictModal extends Modal {
 	}
 }
 
-/** 把 ConflictModal 包装为可用于 saveSummaryToFile 的询问回调 */
-export function askConflictChoice(app: App): (targetPath: string) => Promise<ConflictChoice> {
-	return (targetPath: string) =>
-		new Promise<ConflictChoice>((resolve) => {
-			new ConflictModal(app, targetPath, resolve).open();
-		});
+/** 把 ExistingSummaryModal 包装为可用于 saveSummaryToFile 的询问回调 */
+export function askExistingSummary(
+	app: App,
+	latestPath: string,
+	count: number,
+): Promise<ExistingSummaryChoice> {
+	return new Promise((resolve) => {
+		new ExistingSummaryModal(app, latestPath, count, resolve).open();
+	});
 }

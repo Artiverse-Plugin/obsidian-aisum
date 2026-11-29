@@ -5,6 +5,7 @@ import {
 	formatDateTime,
 	formatDuration,
 	formatSubtitleTimestamp,
+	linkifyTimestamps,
 	normalizeOutputDir,
 	renderTemplate,
 	sanitizeFileName,
@@ -90,5 +91,31 @@ describe('truncate', () => {
 	it('短文本原样，长文本截断加省略号', () => {
 		expect(truncate('abc', 5)).toBe('abc');
 		expect(truncate('abcdef', 5)).toBe('abcde…');
+	});
+});
+
+describe('linkifyTimestamps', () => {
+	const url = 'https://www.bilibili.com/video/BV1abcDEFghi/';
+	it('列表行首的 mm:ss 转为跳转链接', () => {
+		expect(linkifyTimestamps('- 01:20 要点一', url, 600)).toBe(
+			'- [01:20](https://www.bilibili.com/video/BV1abcDEFghi/?t=80) 要点一',
+		);
+	});
+	it('标题行的 h:mm:ss 正确换算秒数', () => {
+		expect(linkifyTimestamps('## 1:02:03 章节', url, 4000)).toBe(
+			'## [1:02:03](https://www.bilibili.com/video/BV1abcDEFghi/?t=3723) 章节',
+		);
+	});
+	it('行中时间戳与超出时长的时间戳不转换', () => {
+		expect(linkifyTimestamps('按比例 1:20 混合', url, 600)).toBe('按比例 1:20 混合');
+		expect(linkifyTimestamps('- 99:00 超出时长', url, 600)).toBe('- 99:00 超出时长');
+	});
+	it('durationSeconds 非正数时不做时长过滤', () => {
+		expect(linkifyTimestamps('- 10:00 x', url, 0)).toBe(
+			'- [10:00](https://www.bilibili.com/video/BV1abcDEFghi/?t=600) x',
+		);
+	});
+	it('已带其他前缀的行保持原样', () => {
+		expect(linkifyTimestamps('引用：01:20 出现', url, 600)).toBe('引用：01:20 出现');
 	});
 });

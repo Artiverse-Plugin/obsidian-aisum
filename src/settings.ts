@@ -1,7 +1,7 @@
 import { App, Notice, PluginSettingTab, Setting } from 'obsidian';
+import { setLocale, t } from './i18n';
 import type AiSummaryPlugin from './main';
 import { testConnection, toChatParams } from './services/llm';
-import { describeError, truncate } from './utils/text';
 import { DEFAULT_SETTINGS } from './types';
 import type { ConflictStrategy } from './types';
 
@@ -9,6 +9,7 @@ import type { ConflictStrategy } from './types';
 const EXAMPLE_BASE_URL = DEFAULT_SETTINGS.apiBaseUrl;
 const EXAMPLE_MODEL = DEFAULT_SETTINGS.model;
 const EXAMPLE_LANG_PREFS = DEFAULT_SETTINGS.subtitleLangPrefs;
+const EXAMPLE_OUTPUT_DIR = DEFAULT_SETTINGS.outputDir;
 
 function toNumberOrNull(value: string): number | null {
 	if (value.trim() === '') return null;
@@ -22,10 +23,10 @@ function numberValidator(range: { min?: number; max?: number; integer?: boolean 
 		const trimmed = value.trim();
 		if (trimmed === '') return null;
 		const parsed = Number(trimmed);
-		if (!Number.isFinite(parsed)) return '请输入有效数字';
-		if (range.integer && !Number.isInteger(parsed)) return '请输入整数';
-		if (range.max !== undefined && parsed > range.max) return `不能大于 ${range.max}`;
-		if (range.min !== undefined && parsed < range.min) return `不能小于 ${range.min}`;
+		if (!Number.isFinite(parsed)) return t('validationNumber');
+		if (range.integer && !Number.isInteger(parsed)) return t('validationInteger');
+		if (range.max !== undefined && parsed > range.max) return t('validationMaxTemplate', { max: range.max });
+		if (range.min !== undefined && parsed < range.min) return t('validationMinTemplate', { min: range.min });
 		return null;
 	};
 }
@@ -61,7 +62,7 @@ function addValidatedSetting(
 		placeholder?: string;
 		value: string;
 		inputType?: 'text' | 'number';
-		validate: (value: string) => string | null;
+		validate?: (value: string) => string | null;
 		onValid: (value: string) => Promise<void>;
 	},
 ): Setting {
@@ -71,7 +72,7 @@ function addValidatedSetting(
 		if (options.inputType) text.inputEl.type = options.inputType;
 		text.setPlaceholder(options.placeholder ?? '').setValue(options.value);
 		text.onChange(async (value) => {
-			const problem = options.validate(value);
+			const problem = options.validate?.(value) ?? null;
 			text.inputEl.toggleClass('aisum-input-invalid', problem !== null);
 			if (problem) {
 				feedback ??= attachValidationError(setting);
@@ -96,25 +97,46 @@ export class AiSummarySettingTab extends PluginSettingTab {
 	display(): void {
 		const { containerEl } = this;
 		containerEl.empty();
+		this.renderGeneralSection(containerEl);
 		this.renderApiSection(containerEl);
 		this.renderSummarySection(containerEl);
 		this.renderOutputSection(containerEl);
 		this.renderBilibiliSection(containerEl);
 	}
 
+	private renderGeneralSection(containerEl: HTMLElement): void {
+		new Setting(containerEl).setName(t('settingsGeneral')).setHeading();
+		const settings = this.plugin.settings;
+
+		new Setting(containerEl)
+			.setName(t('settingsUiLanguage'))
+			.setDesc(t('settingsUiLanguageDesc'))
+			.addDropdown((dropdown) =>
+				dropdown
+					.addOption('zh', t('langZh'))
+					.addOption('en', t('langEn'))
+					.setValue(settings.uiLanguage)
+					.onChange(async (value) => {
+						this.plugin.settings.uiLanguage = value === 'en' ? 'en' : 'zh';
+						setLocale(this.plugin.settings.uiLanguage);
+						await this.plugin.saveSettings();
+						// 立即以新语言重绘设置页
+						this.display();
+					}),
+			);
+	}
+
 	private renderApiSection(containerEl: HTMLElement): void {
-		new Setting(containerEl).setName('API 服务').setHeading();
+		new Setting(containerEl).setName(t('settingsApi')).setHeading();
 		const settings = this.plugin.settings;
 
 		addValidatedSetting(containerEl, {
-			name: 'API base URL',
-			desc: 'OpenAI 兼容接口地址，可填写任意兼容服务商的地址',
+			name: t('settingsBaseUrl'),
+			desc: t('settingsBaseUrlDesc'),
 			placeholder: EXAMPLE_BASE_URL,
 			value: settings.apiBaseUrl,
 			validate: (value) =>
-				value.trim() !== '' && !/^https?:\/\//i.test(value.trim())
-					? '应以 http:// 或 https:// 开头（通常以 /v1 结尾）'
-					: null,
+				value.trim() !== '' && !/^https?:\/\//i.test(value.trim()) ? t('validationUrl') : null,
 			onValid: async (value) => {
 				this.plugin.settings.apiBaseUrl = value.trim();
 				await this.plugin.saveSettings();
@@ -122,12 +144,12 @@ export class AiSummarySettingTab extends PluginSettingTab {
 		});
 
 		new Setting(containerEl)
-			.setName('API 密钥')
-			.setDesc('仅保存在本地 data.json，不会上传或在日志中输出')
+			.setName(t('settingsApiKey'))
+			.setDesc(t('settingsApiKeyDesc'))
 			.addText((text) => {
 				text.inputEl.type = 'password';
 				text
-					.setPlaceholder('在此粘贴 API 密钥')
+					.setPlaceholder(t('settingsApiKeyPlaceholder'))
 					.setValue(settings.apiKey)
 					.onChange(async (value) => {
 						this.plugin.settings.apiKey = value.trim();
@@ -135,22 +157,20 @@ export class AiSummarySettingTab extends PluginSettingTab {
 					});
 			});
 
-		new Setting(containerEl)
-			.setName('模型')
-			.setDesc('模型名称，需与服务商提供的模型 ID 一致')
-			.addText((text) =>
-				text
-					.setPlaceholder(EXAMPLE_MODEL)
-					.setValue(settings.model)
-					.onChange(async (value) => {
-						this.plugin.settings.model = value.trim();
-						await this.plugin.saveSettings();
-					}),
-			);
+		addValidatedSetting(containerEl, {
+			name: t('settingsModel'),
+			desc: t('settingsModelDesc'),
+			placeholder: EXAMPLE_MODEL,
+			value: settings.model,
+			onValid: async (value) => {
+				this.plugin.settings.model = value.trim();
+				await this.plugin.saveSettings();
+			},
+		});
 
 		addValidatedSetting(containerEl, {
-			name: 'Temperature',
-			desc: '采样温度，0-2，默认 0.3',
+			name: t('settingsTemperature'),
+			desc: t('settingsTemperatureDesc'),
 			placeholder: '0.3',
 			value: String(settings.temperature),
 			inputType: 'number',
@@ -165,8 +185,8 @@ export class AiSummarySettingTab extends PluginSettingTab {
 		});
 
 		addValidatedSetting(containerEl, {
-			name: 'Max tokens',
-			desc: '单次回复最大 token 数，0 表示不限制',
+			name: t('settingsMaxTokens'),
+			desc: t('settingsMaxTokensDesc'),
 			placeholder: '4096',
 			value: String(settings.maxTokens),
 			inputType: 'number',
@@ -181,8 +201,8 @@ export class AiSummarySettingTab extends PluginSettingTab {
 		});
 
 		addValidatedSetting(containerEl, {
-			name: 'Timeout（秒）',
-			desc: '单次 AI 请求超时时间',
+			name: t('settingsTimeout'),
+			desc: t('settingsTimeoutDesc'),
 			placeholder: '120',
 			value: String(settings.timeoutSeconds),
 			inputType: 'number',
@@ -197,34 +217,32 @@ export class AiSummarySettingTab extends PluginSettingTab {
 		});
 
 		new Setting(containerEl)
-			.setName('测试 API 连接')
-			.setDesc('发送一个极小请求验证 API 地址、密钥与模型配置')
+			.setName(t('settingsTestApi'))
+			.setDesc(t('settingsTestApiDesc'))
 			.addButton((button) =>
-				button.setButtonText('测试').onClick(async () => {
+				button.setButtonText(t('btnTest')).onClick(async () => {
 					button.setDisabled(true);
-					button.setButtonText('测试中…');
+					button.setButtonText(t('btnTesting'));
 					try {
 						const reply = await testConnection(toChatParams(this.plugin.settings));
-						new Notice(`API 连接成功，模型回复：${truncate(reply, 60)}`);
+						new Notice(t('noticeTestOk', { reply: reply.slice(0, 60) }));
 					} catch (error) {
-						new Notice(`API 连接失败：${describeError(error)}`, 8000);
+						new Notice(`${t('noticeTestFail')}${error instanceof Error ? error.message : String(error)}`, 8000);
 					} finally {
 						button.setDisabled(false);
-						button.setButtonText('测试');
+						button.setButtonText(t('btnTest'));
 					}
 				}),
 			);
 	}
 
 	private renderSummarySection(containerEl: HTMLElement): void {
-		new Setting(containerEl).setName('总结设置').setHeading();
+		new Setting(containerEl).setName(t('settingsSummary')).setHeading();
 		const settings = this.plugin.settings;
 
 		new Setting(containerEl)
-			.setName('总结提示词模板')
-			.setDesc(
-				'支持占位符：{{title}} 视频标题、{{author}} 作者、{{language}} 语言、{{subtitle}} 字幕内容',
-			)
+			.setName(t('settingsPrompt'))
+			.setDesc(t('settingsPromptDesc'))
 			.addTextArea((textarea) => {
 				textarea.inputEl.setAttr('rows', 12);
 				textarea.inputEl.addClass('aisum-setting-textarea');
@@ -237,53 +255,47 @@ export class AiSummarySettingTab extends PluginSettingTab {
 					});
 			});
 
-		new Setting(containerEl)
-			.setName('总结语言')
-			.setDesc('生成总结使用的语言')
-			.addText((text) =>
-				text
-					.setPlaceholder('中文')
-					.setValue(settings.summaryLanguage)
-					.onChange(async (value) => {
-						this.plugin.settings.summaryLanguage = value.trim();
-						await this.plugin.saveSettings();
-					}),
-			);
+		addValidatedSetting(containerEl, {
+			name: t('settingsSummaryLang'),
+			desc: t('settingsSummaryLangDesc'),
+			placeholder: '中文',
+			value: settings.summaryLanguage,
+			onValid: async (value) => {
+				this.plugin.settings.summaryLanguage = value.trim();
+				await this.plugin.saveSettings();
+			},
+		});
 
-		new Setting(containerEl)
-			.setName('字幕语言优先级')
-			.setDesc('逗号分隔的语言代码，按优先级匹配；留空则使用第一条可用字幕')
-			.addText((text) =>
-				text
-					.setPlaceholder(EXAMPLE_LANG_PREFS)
-					.setValue(settings.subtitleLangPrefs)
-					.onChange(async (value) => {
-						this.plugin.settings.subtitleLangPrefs = value;
-						await this.plugin.saveSettings();
-					}),
-			);
+		addValidatedSetting(containerEl, {
+			name: t('settingsSubtitlePrefs'),
+			desc: t('settingsSubtitlePrefsDesc'),
+			placeholder: EXAMPLE_LANG_PREFS,
+			value: settings.subtitleLangPrefs,
+			onValid: async (value) => {
+				this.plugin.settings.subtitleLangPrefs = value;
+				await this.plugin.saveSettings();
+			},
+		});
 	}
 
 	private renderOutputSection(containerEl: HTMLElement): void {
-		new Setting(containerEl).setName('输出').setHeading();
+		new Setting(containerEl).setName(t('settingsOutput')).setHeading();
 		const settings = this.plugin.settings;
 
-		new Setting(containerEl)
-			.setName('输出目录')
-			.setDesc('相对 vault 根目录，不存在时自动创建；留空保存到根目录')
-			.addText((text) =>
-				text
-					.setPlaceholder('AI总结')
-					.setValue(settings.outputDir)
-					.onChange(async (value) => {
-						this.plugin.settings.outputDir = value;
-						await this.plugin.saveSettings();
-					}),
-			);
+		addValidatedSetting(containerEl, {
+			name: t('settingsOutputDir'),
+			desc: t('settingsOutputDirDesc'),
+			placeholder: EXAMPLE_OUTPUT_DIR,
+			value: settings.outputDir,
+			onValid: async (value) => {
+				this.plugin.settings.outputDir = value;
+				await this.plugin.saveSettings();
+			},
+		});
 
 		new Setting(containerEl)
-			.setName('写入 frontmatter')
-			.setDesc('在笔记开头写入视频元数据（标题、链接、作者等）')
+			.setName(t('settingsFrontmatter'))
+			.setDesc(t('settingsFrontmatterDesc'))
 			.addToggle((toggle) =>
 				toggle.setValue(settings.writeFrontmatter).onChange(async (value) => {
 					this.plugin.settings.writeFrontmatter = value;
@@ -292,8 +304,18 @@ export class AiSummarySettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
-			.setName('自动保存')
-			.setDesc('总结完成后自动保存到 vault；关闭后需手动点击“保存到 vault”')
+			.setName(t('settingsEmbedCover'))
+			.setDesc(t('settingsEmbedCoverDesc'))
+			.addToggle((toggle) =>
+				toggle.setValue(settings.embedCover).onChange(async (value) => {
+					this.plugin.settings.embedCover = value;
+					await this.plugin.saveSettings();
+				}),
+			);
+
+		new Setting(containerEl)
+			.setName(t('settingsAutoSave'))
+			.setDesc(t('settingsAutoSaveDesc'))
 			.addToggle((toggle) =>
 				toggle.setValue(settings.autoSave).onChange(async (value) => {
 					this.plugin.settings.autoSave = value;
@@ -302,13 +324,13 @@ export class AiSummarySettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
-			.setName('文件冲突策略')
-			.setDesc('目标文件已存在时的处理方式')
+			.setName(t('settingsConflict'))
+			.setDesc(t('settingsConflictDesc'))
 			.addDropdown((dropdown) =>
 				dropdown
-					.addOption('timestamp', '追加时间戳')
-					.addOption('overwrite', '覆盖')
-					.addOption('ask', '询问')
+					.addOption('timestamp', t('conflictTimestamp'))
+					.addOption('overwrite', t('conflictOverwrite'))
+					.addOption('ask', t('conflictAsk'))
 					.setValue(settings.conflictStrategy)
 					.onChange(async (value) => {
 						this.plugin.settings.conflictStrategy = value as ConflictStrategy;
@@ -318,18 +340,16 @@ export class AiSummarySettingTab extends PluginSettingTab {
 	}
 
 	private renderBilibiliSection(containerEl: HTMLElement): void {
-		new Setting(containerEl).setName('Bilibili').setHeading();
+		new Setting(containerEl).setName(t('settingsBilibili')).setHeading();
 		const settings = this.plugin.settings;
 
 		new Setting(containerEl)
-			.setName('Bilibili cookie（可选）')
-			.setDesc(
-				'粘贴浏览器请求头中的 cookie 字符串，用于获取 AI 字幕等需要登录态的内容；仅保存在本地，不配置也可使用',
-			)
+			.setName(t('settingsCookie'))
+			.setDesc(t('settingsCookieDesc'))
 			.addText((text) => {
 				text.inputEl.type = 'password';
 				text
-					.setPlaceholder('粘贴浏览器中的 cookie 请求头内容')
+					.setPlaceholder(t('settingsCookiePlaceholder'))
 					.setValue(settings.bilibiliCookie)
 					.onChange(async (value) => {
 						this.plugin.settings.bilibiliCookie = value.trim();

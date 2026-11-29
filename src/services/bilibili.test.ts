@@ -77,6 +77,20 @@ describe('toVideoMeta', () => {
 		expect(toVideoMeta({ ...raw, cid: 0 }, 'x')).toBeNull();
 		expect(toVideoMeta(null, 'x')).toBeNull();
 	});
+	it('提取多P列表', () => {
+		const resource = toVideoMeta(
+			{ ...raw, pages: [{ cid: 42, page: 1, part: '第一P' }, { cid: 99, page: 2, part: '第二P' }] },
+			'BV1abcDEFghi',
+		);
+		expect(resource?.pages).toEqual([
+			{ cid: 42, page: 1, title: '第一P' },
+			{ cid: 99, page: 2, title: '第二P' },
+		]);
+	});
+	it('无 pages 字段时回退为单分P', () => {
+		const resource = toVideoMeta({ title: 'T', cid: 7 }, 'BV1abcDEFghi');
+		expect(resource?.pages).toEqual([{ cid: 7, page: 1, title: 'T' }]);
+	});
 	it('缺省字段有合理回退', () => {
 		const resource = toVideoMeta({ title: 'T', cid: 1 }, 'BV1abcDEFghi');
 		expect(resource?.meta.author).toBe('未知作者');

@@ -1,24 +1,49 @@
 import { ItemView, MarkdownRenderer, Notice, setIcon, TFile, type WorkspaceLeaf } from 'obsidian';
+import { t } from '../i18n';
 import type AiSummaryPlugin from '../main';
-import { fetchBilibiliResource, fetchSubtitleContent } from '../services/bilibili';
+import {
+	BilibiliError,
+	fetchBilibiliResource,
+	fetchSubtitleContent,
+	fetchSubtitleTracks,
+	pickSubtitleTrack,
+} from '../services/bilibili';
 import { getConfigError, summarizeVideo, toChatParams } from '../services/llm';
 import { saveSummaryToFile } from '../services/markdown';
-import { askConflictChoice } from '../ui/ConfirmModal';
+import { askExistingSummary } from '../ui/ConfirmModal';
 import { VIEW_TYPE_AI_SUMMARY } from '../types';
-import type { SubtitleResult, SummaryResult, SummaryStage, SubtitleTrack, VideoMeta } from '../types';
+import type {
+	SubtitleResult,
+	SummaryResult,
+	SummaryStage,
+	SubtitleTrack,
+	VideoMeta,
+	VideoPage,
+} from '../types';
 import { CancelledError } from '../utils/net';
-import { describeError, formatDuration, formatUnixDate } from '../utils/text';
+import { describeError, formatDuration, formatUnixDate, linkifyTimestamps, truncate } from '../utils/text';
 
-const STAGE_LABELS: Record<Exclude<SummaryStage, 'idle'>, string> = {
-	parse: '解析输入…',
-	metadata: '获取视频元数据…',
-	subtitle: '获取字幕…',
-	summarize: '总结中…',
-	save: '保存中…',
-	success: '完成',
-	cancelled: '已取消',
-	error: '失败',
-};
+/** 各阶段状态文案（每次调用读取，保证语言切换后生效） */
+function statusLabel(stage: Exclude<SummaryStage, 'idle'>): string {
+	switch (stage) {
+		case 'parse':
+			return t('statusParse');
+		case 'metadata':
+			return t('statusMetadata');
+		case 'subtitle':
+			return t('statusSubtitle');
+		case 'summarize':
+			return t('statusSummarize');
+		case 'save':
+			return t('statusSave');
+		case 'success':
+			return t('statusDone');
+		case 'cancelled':
+			return t('statusCancelled');
+		case 'error':
+			return t('statusFailed');
+	}
+}
 
 /** “AI 总结”独立页面视图 */
 export class SummaryView extends ItemView {
@@ -29,6 +54,9 @@ export class SummaryView extends ItemView {
 	private abortController: AbortController | null = null;
 	/** 最近一次获取的字幕轨道列表，供页面内切换 */
 	private tracks: SubtitleTrack[] = [];
+	/** 最近一次获取的分P列表与当前分P（按 cid 标识） */
+	private pages: VideoPage[] = [];
+	private activePageCid: number | null = null;
 
 	private inputEl!: HTMLInputElement;
 	private runButtonEl!: HTMLButtonElement;
@@ -48,7 +76,7 @@ export class SummaryView extends ItemView {
 	}
 
 	getDisplayText(): string {
-		return 'AI 总结';
+		return t('viewTitle');
 	}
 
 	getIcon(): string {
@@ -75,11 +103,8 @@ export class SummaryView extends ItemView {
 		const heroIcon = hero.createDiv({ cls: 'aisum-hero-icon' });
 		setIcon(heroIcon, 'sparkles');
 		const heroText = hero.createDiv({ cls: 'aisum-hero-text' });
-		heroText.createEl('h2', { text: 'AI 视频总结', cls: 'aisum-hero-title' });
-		heroText.createDiv({
-			cls: 'aisum-hint',
-			text: '粘贴 Bilibili 视频链接或 BV 号，自动获取字幕并生成结构化总结，保存为 Markdown 笔记。',
-		});
+		heroText.createEl('h2', { text: t('viewTitle'), cls: 'aisum-hero-title' });
+		heroText.createDiv({ cls: 'aisum-hint', text: t('viewHint') });
 
 		// 输入卡片
 		const card = wrap.createDiv({ cls: 'aisum-card aisum-card-input' });
@@ -87,7 +112,7 @@ export class SummaryView extends ItemView {
 		this.inputEl = inputRow.createEl('input', {
 			type: 'text',
 			cls: 'aisum-input',
-			placeholder: 'https://www.bilibili.com/video/BV… 或 BV 号',
+			placeholder: 'https://www.bilibili.com/video/BV…',
 		});
 		this.inputEl.spellcheck = false;
 		this.registerDomEvent(this.inputEl, 'keydown', (evt: KeyboardEvent) => {
@@ -98,7 +123,7 @@ export class SummaryView extends ItemView {
 
 		const buttonRow = card.createDiv({ cls: 'aisum-button-row' });
 		this.runButtonEl = buttonRow.createEl('button', {
-			text: '开始总结',
+			text: t('btnStart'),
 			cls: 'aisum-btn aisum-btn-primary mod-cta',
 		});
 		this.registerDomEvent(this.runButtonEl, 'click', () => {
@@ -110,7 +135,7 @@ export class SummaryView extends ItemView {
 			void this.run();
 		});
 		this.saveButtonEl = buttonRow.createEl('button', {
-			text: '保存到 vault',
+			text: t('btnSave'),
 			cls: 'aisum-btn aisum-btn-secondary',
 		});
 		this.saveButtonEl.disabled = true;
@@ -125,14 +150,14 @@ export class SummaryView extends ItemView {
 		this.metaEl = wrap.createDiv({ cls: 'aisum-card aisum-meta' });
 		this.metaEl.hide();
 
-		wrap.createDiv({ cls: 'aisum-preview-label', text: '生成结果预览' });
+		wrap.createDiv({ cls: 'aisum-preview-label', text: t('previewLabel') });
 		this.previewEl = wrap.createDiv({ cls: 'aisum-card aisum-preview' });
 		this.previewEl.hide();
 	}
 
 	private setStatus(stage: SummaryStage, detail?: string): void {
-		const base = STAGE_LABELS[stage as Exclude<SummaryStage, 'idle'>] ?? '';
-		const text = stage === 'idle' ? '待输入' : detail ? `${base}${base ? ' ' : ''}${detail}` : base;
+		const base = stage === 'idle' ? t('statusIdle') : statusLabel(stage);
+		const text = stage !== 'idle' && detail ? `${base} ${detail}` : base;
 		this.statusEl.className = `aisum-status aisum-status-${stage}`;
 		this.statusEl.empty();
 		this.statusEl.createSpan({ cls: 'aisum-status-dot' });
@@ -153,12 +178,18 @@ export class SummaryView extends ItemView {
 		this.running = busy;
 		// 运行中主按钮可点击（作为取消按钮），输入框锁定
 		this.runButtonEl.disabled = false;
-		this.runButtonEl.setText(busy ? '取消总结' : '开始总结');
+		this.runButtonEl.setText(busy ? t('btnCancelTask') : t('btnStart'));
 		this.runButtonEl.toggleClass('aisum-btn-cancel', busy);
 		this.inputEl.disabled = busy;
 	}
 
-	private renderMeta(meta: VideoMeta, subtitle: SubtitleResult, tracks: SubtitleTrack[]): void {
+	private renderMeta(
+		meta: VideoMeta,
+		subtitle: SubtitleResult,
+		tracks: SubtitleTrack[],
+		pages: VideoPage[],
+		activePageCid: number | null,
+	): void {
 		const container = this.metaEl;
 		container.empty();
 		container.createEl('h3', { text: meta.title });
@@ -176,34 +207,49 @@ export class SummaryView extends ItemView {
 				row.createSpan({ cls: 'aisum-meta-value', text: value });
 			}
 		};
-		addRow('作者', meta.author);
-		addRow('时长', formatDuration(meta.duration));
-		addRow('发布', formatUnixDate(meta.publishDate) || '未知');
-		addRow('BV 号', meta.bvid);
+		addRow(t('metaAuthor'), meta.author);
+		addRow(t('metaDuration'), formatDuration(meta.duration));
+		addRow(t('metaPublish'), formatUnixDate(meta.publishDate) || t('unknownDate'));
+		addRow(t('metaBvid'), meta.bvid);
 		addRow(
-			'字幕',
+			t('metaSubtitle'),
 			subtitle.trackDoc
-				? `${subtitle.trackDoc}（${subtitle.lineCount} 条）`
-				: `${subtitle.lineCount} 条`,
+				? t('subtitleInfoTemplate', { doc: subtitle.trackDoc, count: subtitle.lineCount })
+				: t('subtitleInfoPlainTemplate', { count: subtitle.lineCount }),
 		);
-		addRow('链接', meta.url, meta.url);
+		addRow(t('metaLink'), meta.url, meta.url);
 		container.show();
-		this.renderTrackChips(container, subtitle, tracks);
+
+		// 分P切换（多P视频）与字幕轨道切换（多轨道）
+		this.renderChips(container, pages, t('pageLabel'), (page) => page.cid === activePageCid, (page) => `P${page.page} ${truncate(page.title, 16)}`, (page) => void this.switchPage(page));
+		this.renderChips(
+			container,
+			tracks,
+			t('trackLabel'),
+			(track) => track.lan === subtitle.trackLan,
+			(track) => (track.isAi ? `${track.lanDoc} ${t('chipAiSuffix')}` : `${track.lanDoc} ${t('chipCcSuffix')}`),
+			(track) => void this.switchTrack(track),
+		);
 	}
 
-	/** 字幕轨道切换条：存在多条轨道时展示，点击切换并重新总结 */
-	private renderTrackChips(container: HTMLElement, subtitle: SubtitleResult, tracks: SubtitleTrack[]): void {
-		if (tracks.length <= 1) return;
+	/** 通用 chip 行：仅在多于一项时展示（iOS 分段控件风格） */
+	private renderChips<T>(
+		container: HTMLElement,
+		items: T[],
+		label: string,
+		isActive: (item: T) => boolean,
+		chipText: (item: T) => string,
+		onClick: (item: T) => void,
+	): void {
+		if (items.length <= 1) return;
 		const row = container.createDiv({ cls: 'aisum-track-row' });
-		row.createSpan({ cls: 'aisum-track-label', text: '轨道' });
-		for (const track of tracks) {
+		row.createSpan({ cls: 'aisum-track-label', text: label });
+		for (const item of items) {
 			const chip = row.createEl('button', {
-				cls:
-					'aisum-track-chip' +
-					(track.lan === subtitle.trackLan ? ' aisum-track-chip-active' : ''),
-				text: track.isAi ? `${track.lanDoc} · AI` : `${track.lanDoc} · CC`,
+				cls: 'aisum-track-chip' + (isActive(item) ? ' aisum-track-chip-active' : ''),
+				text: chipText(item),
 			});
-			chip.addEventListener('click', () => void this.switchTrack(track));
+			chip.addEventListener('click', () => onClick(item));
 		}
 	}
 
@@ -219,14 +265,14 @@ export class SummaryView extends ItemView {
 	private async run(): Promise<void> {
 		const input = this.inputEl.value.trim();
 		if (!input) {
-			this.showError('请输入 Bilibili 视频链接或 BV 号');
-			this.setStatus('error', '请输入视频链接或 BV 号');
+			this.showError(t('errEmptyInput'));
+			this.setStatus('error', t('errEmptyInputStatus'));
 			return;
 		}
 		const settings = this.plugin.settings;
 		const configProblem = getConfigError(toChatParams(settings));
 		if (configProblem) {
-			this.showError(`请先完成 AI API 配置：${configProblem}`);
+			this.showError(`${t('errConfigPrefix')}${configProblem}`);
 			this.setStatus('error');
 			return;
 		}
@@ -252,7 +298,9 @@ export class SummaryView extends ItemView {
 				controller.signal,
 			);
 			this.tracks = tracks;
-			this.renderMeta(resource.meta, subtitle, tracks);
+			this.pages = resource.pages;
+			this.activePageCid = resource.cid;
+			this.renderMeta(resource.meta, subtitle, tracks, resource.pages, resource.cid);
 			await this.summarizeAndFinish(resource.meta, subtitle, notes, controller.signal);
 		} catch (error) {
 			this.handleTaskError(error);
@@ -262,9 +310,47 @@ export class SummaryView extends ItemView {
 		}
 	}
 
+	/** 切换分P：重新获取该分P的字幕轨道并重新总结 */
+	private async switchPage(page: VideoPage): Promise<void> {
+		if (this.running || !this.lastResult) return;
+		if (page.cid === this.activePageCid) return;
+		const meta = this.lastResult.meta;
+		const settings = this.plugin.settings;
+		const notes: string[] = [];
+		const controller = new AbortController();
+		this.abortController = controller;
+		this.setBusy(true);
+		this.clearError();
+		this.saveButtonEl.disabled = true;
+
+		try {
+			this.setStatus('subtitle');
+			const tracks = await fetchSubtitleTracks(meta.bvid, page.cid, settings.bilibiliCookie, controller.signal);
+			if (tracks.length === 0) {
+				throw new BilibiliError(t('errPageNoSubtitle'));
+			}
+			const picked = pickSubtitleTrack(tracks, settings.subtitleLangPrefs);
+			if (!picked) {
+				throw new BilibiliError(t('errTrackPick'));
+			}
+			this.tracks = tracks;
+			this.activePageCid = page.cid;
+			const subtitle = await fetchSubtitleContent(picked, controller.signal);
+			this.renderMeta(meta, subtitle, tracks, this.pages, this.activePageCid);
+			await this.summarizeAndFinish(meta, subtitle, notes, controller.signal);
+		} catch (error) {
+			this.handleTaskError(error);
+		} finally {
+			this.setBusy(false);
+			this.abortController = null;
+			this.saveButtonEl.disabled = !this.lastResult;
+		}
+	}
+
 	/** 切换字幕轨道：复用已获取的元数据，重新下载字幕并重新总结 */
 	private async switchTrack(track: SubtitleTrack): Promise<void> {
 		if (this.running || !this.lastResult) return;
+		if (track.lan === this.lastResult.subtitle.trackLan) return;
 		const meta = this.lastResult.meta;
 		const notes: string[] = [];
 		const controller = new AbortController();
@@ -276,19 +362,18 @@ export class SummaryView extends ItemView {
 		try {
 			this.setStatus('subtitle');
 			const subtitle = await fetchSubtitleContent(track, controller.signal);
-			this.renderMeta(meta, subtitle, this.tracks);
+			this.renderMeta(meta, subtitle, this.tracks, this.pages, this.activePageCid);
 			await this.summarizeAndFinish(meta, subtitle, notes, controller.signal);
 		} catch (error) {
 			this.handleTaskError(error);
 		} finally {
 			this.setBusy(false);
 			this.abortController = null;
-			// 失败时恢复旧结果的保存入口
 			this.saveButtonEl.disabled = !this.lastResult;
 		}
 	}
 
-	/** 总结阶段共用流程：生成 → 预览 → 状态 →（自动）保存 */
+	/** 总结阶段共用流程：生成 → 时间戳链接化 → 预览 → 状态 →（自动）保存 */
 	private async summarizeAndFinish(
 		meta: VideoMeta,
 		subtitle: SubtitleResult,
@@ -299,24 +384,31 @@ export class SummaryView extends ItemView {
 		const outcome = await summarizeVideo(settings, meta, subtitle.text, (progress) => {
 			this.setStatus(
 				'summarize',
-				progress.total > 1 ? `（分段 ${progress.current}/${progress.total}）` : undefined,
+				progress.total > 1
+					? t('statusSegmentTemplate', { current: progress.current, total: progress.total })
+					: undefined,
 			);
 		}, signal);
 		if (outcome.chunked) {
-			notes.push(`字幕较长（共 ${outcome.chunkCount} 段），已分段提炼要点后汇总生成。`);
+			notes.push(t('chunkedNote', { count: outcome.chunkCount }));
 		}
 
-		this.lastResult = { meta, subtitle, summary: outcome.summary, notes };
+		this.lastResult = {
+			meta,
+			subtitle,
+			summary: linkifyTimestamps(outcome.summary, meta.url, meta.duration),
+			notes,
+		};
 		await this.renderPreview();
 		this.saveButtonEl.disabled = false;
-		this.setStatus('success', '总结完成');
+		this.setStatus('success', t('statusDoneFull'));
 
 		if (settings.autoSave) {
 			await this.save();
 		}
 	}
 
-	/** 统一处理 run/switchTrack 的失败：取消视为中性状态，其余展示错误 */
+	/** 统一处理 run/switchPage/switchTrack 的失败：取消视为中性状态，其余展示错误 */
 	private handleTaskError(error: unknown): void {
 		if (error instanceof CancelledError) {
 			this.setStatus('cancelled');
@@ -326,7 +418,7 @@ export class SummaryView extends ItemView {
 		this.setStatus('error');
 	}
 
-	/** 保存当前总结到 Vault（按设置的冲突策略处理） */
+	/** 保存当前总结到 Vault（检测已有总结并按设置的冲突策略处理） */
 	private async save(): Promise<void> {
 		if (!this.lastResult) return;
 		this.saveButtonEl.disabled = true;
@@ -334,24 +426,32 @@ export class SummaryView extends ItemView {
 			this.setStatus('save');
 			const settings = this.plugin.settings;
 			const outcome = await saveSummaryToFile(this.app, settings, this.lastResult, {
-				resolveConflict: settings.conflictStrategy === 'ask' ? askConflictChoice(this.app) : undefined,
+				resolveExistingSummary: (latestPath, count) => askExistingSummary(this.app, latestPath, count),
 			});
 			if (!outcome) {
-				this.setStatus('success', '总结完成（已取消保存）');
-				new Notice('已取消保存');
+				this.setStatus('success', t('statusCancelledSave'));
+				new Notice(t('noticeSaveCancelled'));
 				return;
 			}
-			this.setStatus('success', `总结完成，已保存到 ${outcome.path}`);
-			new Notice(`AI 总结已保存到 ${outcome.path}`);
+			this.setStatus('success', t('statusSavedTemplate', { path: outcome.path }));
+			new Notice(t('noticeSavedTemplate', { path: outcome.path }));
 			const file = this.app.vault.getAbstractFileByPath(outcome.path);
 			if (file instanceof TFile) {
 				await this.app.workspace.getLeaf('tab').openFile(file);
 			}
 		} catch (error) {
-			this.showError(`保存失败：${describeError(error)}`);
+			this.showError(`${t('errSavePrefix')}${describeError(error)}`);
 			this.setStatus('error');
 		} finally {
 			this.saveButtonEl.disabled = false;
 		}
+	}
+
+	/** 外部入口（协议链接 / 命令）调用：预填输入并立即开始总结 */
+	runWithInput(input: string): void {
+		const trimmed = input.trim();
+		if (!trimmed) return;
+		this.inputEl.value = trimmed;
+		if (!this.running) void this.run();
 	}
 }

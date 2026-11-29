@@ -1,3 +1,5 @@
+import type { Locale } from './i18n/locale';
+
 /** 文件冲突策略：追加时间戳 / 覆盖 / 询问 */
 export type ConflictStrategy = 'timestamp' | 'overwrite' | 'ask';
 
@@ -53,6 +55,10 @@ export interface AiSummarySettings {
 	autoSave: boolean;
 	/** 可选 Bilibili Cookie（用于获取 AI 字幕等登录态内容），仅存本地 */
 	bilibiliCookie: string;
+	/** 界面语言 */
+	uiLanguage: Locale;
+	/** 是否在笔记标题下方嵌入视频封面（远程图片） */
+	embedCover: boolean;
 }
 
 export const VIEW_TYPE_AI_SUMMARY = 'ai-summary-view';
@@ -68,6 +74,16 @@ export type SummaryStage =
 	| 'success'
 	| 'cancelled'
 	| 'error';
+
+/** 多P视频的单个分P */
+export interface VideoPage {
+	/** 分P序号（从 1 开始） */
+	page: number;
+	/** 该分P的 cid（字幕接口参数） */
+	cid: number;
+	/** 分P标题 */
+	title: string;
+}
 
 /** Bilibili 视频元数据 */
 export interface VideoMeta {
@@ -124,4 +140,6 @@ export const DEFAULT_SETTINGS: AiSummarySettings = {
 	conflictStrategy: 'timestamp',
 	autoSave: true,
 	bilibiliCookie: '',
+	uiLanguage: 'zh',
+	embedCover: false,
 };

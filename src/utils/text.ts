@@ -84,11 +84,11 @@ export function escapeYaml(value: string): string {
 	return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r?\n/g, ' ').trim();
 }
 
-/** 渲染提示词模板中的 {{name}} 占位符，未提供的占位符保持原样 */
-export function renderTemplate(template: string, vars: Record<string, string>): string {
+/** 渲染模板中的 {{name}} 占位符，未提供的占位符保持原样；数值自动转为字符串 */
+export function renderTemplate(template: string, vars: Record<string, string | number>): string {
 	return template.replace(/\{\{(\w+)\}\}/g, (match, name: string) => {
 		const value = Object.prototype.hasOwnProperty.call(vars, name) ? vars[name] : undefined;
-		return value !== undefined ? value : match;
+		return value !== undefined ? String(value) : match;
 	});
 }
 
@@ -96,6 +96,23 @@ export function renderTemplate(template: string, vars: Record<string, string>): 
 export function truncate(text: string, maxLength: number): string {
 	if (text.length <= maxLength) return text;
 	return `${text.slice(0, maxLength)}…`;
+}
+
+/**
+ * 将行首（允许列表 / 标题前缀）的 mm:ss 或 h:mm:ss 时间戳转换为 Bilibili 跳转链接。
+ * 仅处理行首形式，避免误伤正文中的比例等数字；超出视频时长的时间戳不转换。
+ */
+export function linkifyTimestamps(text: string, videoUrl: string, durationSeconds: number): string {
+	const pattern = /^(\s*(?:[-*]\s*|#{1,6}\s*)?)(\d{1,2}:[0-5]\d(?::[0-5]\d)?)(?=\s|$|[^0-9:])/gm;
+	return text.replace(pattern, (match, prefix: string, timestamp: string) => {
+		const segments = timestamp.split(':').map((part) => Number(part));
+		const seconds =
+			segments.length >= 3
+				? (segments[0] ?? 0) * 3600 + (segments[1] ?? 0) * 60 + (segments[2] ?? 0)
+				: (segments[0] ?? 0) * 60 + (segments[1] ?? 0);
+		if (durationSeconds > 0 && seconds > durationSeconds + 5) return match;
+		return `${prefix}[${timestamp}](${videoUrl}?t=${seconds})`;
+	});
 }
 
 /** 统一将 unknown 错误转为可展示消息 */

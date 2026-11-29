@@ -1,8 +1,9 @@
 /** 网络请求辅助工具：超时、协作式取消与指数退避重试 */
+import { t } from '../i18n';
 
 /** 任务被用户取消时抛出的错误；调用方据此区分取消与真实失败 */
 export class CancelledError extends Error {
-	constructor(message = '任务已取消') {
+	constructor(message = t('cancelledMsg')) {
 		super(message);
 		this.name = 'CancelledError';
 	}

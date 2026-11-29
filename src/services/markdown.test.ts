@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildMarkdown, SUMMARY_TAGS } from './markdown';
+import { buildMarkdown, matchExistingSummaryNames, SUMMARY_TAGS } from './markdown';
 import { DEFAULT_SETTINGS } from '../types';
 import type { AiSummarySettings, VideoMeta } from '../types';
 
@@ -25,6 +25,7 @@ describe('buildMarkdown', () => {
 		expect(md).toMatch(/pubdate: \d{4}-\d{2}-\d{2}/);
 		expect(md).toContain('duration_seconds: 3661');
 		expect(md).toContain('duration: "1:01:01"');
+		expect(md).toContain('cover: "https://img.example.com/a.jpg"');
 		expect(md).toContain('# 测试视频');
 		expect(md).toContain('总结正文');
 		for (const tag of SUMMARY_TAGS) {
@@ -39,5 +40,39 @@ describe('buildMarkdown', () => {
 	it('限制说明以引用块写入正文', () => {
 		const md = buildMarkdown(meta, '正文', settings, ['字幕较长']);
 		expect(md).toContain('> 注意：字幕较长');
+	});
+	it('开启嵌入封面时在标题下方插入封面图', () => {
+		const md = buildMarkdown(meta, '正文', { ...settings, embedCover: true, writeFrontmatter: false });
+		expect(md).toContain('![封面](https://img.example.com/a.jpg)');
+	});
+	it('封面为空时不嵌入', () => {
+		const md = buildMarkdown({ ...meta, cover: '' }, '正文', {
+			...settings,
+			embedCover: true,
+			writeFrontmatter: false,
+		});
+		expect(md).not.toContain('![');
+	});
+});
+
+describe('matchExistingSummaryNames', () => {
+	const base = 'BV1abcDEFghi-标题';
+	it('匹配精确名与时间戳变体，最新在前、base.md 视为最旧', () => {
+		const names = [
+			`${base}-20250101-090000.md`,
+			`${base}.md`,
+			`${base}-20250102-100000-2.md`,
+			'other.md',
+			`${base}-notes.md`,
+			`${base}-20250101.txt`,
+		];
+		expect(matchExistingSummaryNames(names, base)).toEqual([
+			`${base}-20250102-100000-2.md`,
+			`${base}-20250101-090000.md`,
+			`${base}.md`,
+		]);
+	});
+	it('无匹配返回空数组', () => {
+		expect(matchExistingSummaryNames(['x.md', `${base}-随机.md`], base)).toEqual([]);
 	});
 });

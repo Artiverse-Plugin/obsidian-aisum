@@ -1,15 +1,18 @@
 import { requestUrl } from 'obsidian';
-import type { SubtitleResult, SubtitleTrack, VideoMeta } from '../types';
+import { t } from '../i18n';
+import type { SubtitleResult, SubtitleTrack, VideoMeta, VideoPage } from '../types';
 import { asArray, asNumber, asRecord, asString, pick, safeParseJson } from '../utils/json';
 import { CancelledError, throwIfCancelled, withCancellation, withRetry } from '../utils/net';
 import { describeError, formatSubtitleTimestamp } from '../utils/text';
 
 export class BilibiliError extends Error {}
 
-/** 视频元数据及其用于字幕接口的 cid */
+/** 视频元数据、用于字幕接口的 cid 及分P列表 */
 export interface VideoResource {
 	meta: VideoMeta;
 	cid: number;
+	/** 分P列表（单P视频为单元素，page=1） */
+	pages: VideoPage[];
 }
 
 const BVID_PATTERN = /BV[0-9A-Za-z]{10}/;
@@ -66,7 +69,7 @@ async function fetchTextWithRetry(
 		return { status: response.status, text: response.text };
 	} catch (error) {
 		if (error instanceof CancelledError) throw error;
-		throw new BilibiliError(`${errorLabel}：${describeError(error)}`);
+		throw new BilibiliError(`${errorLabel}${describeError(error)}`);
 	}
 }
 
@@ -75,12 +78,12 @@ async function resolveB23Code(code: string, signal?: AbortSignal): Promise<strin
 	const { text: html } = await fetchTextWithRetry(
 		`https://b23.tv/${code}`,
 		{ Referer: 'https://www.bilibili.com/' },
-		'b23.tv 短链解析失败',
+		t('errB23Resolve'),
 		signal,
 	);
 	const bvid = parseBvidFromInput(html);
 	if (!bvid) {
-		throw new BilibiliError('短链未指向 Bilibili 视频页面，无法解析 BV 号');
+		throw new BilibiliError(t('errB23NotVideo'));
 	}
 	return bvid;
 }
@@ -91,7 +94,7 @@ async function resolveB23Code(code: string, signal?: AbortSignal): Promise<strin
  */
 export async function resolveBvid(input: string, signal?: AbortSignal): Promise<string> {
 	const trimmed = input.trim();
-	if (!trimmed) throw new BilibiliError('请输入 Bilibili 视频链接或 BV 号');
+	if (!trimmed) throw new BilibiliError(t('errInputEmpty'));
 
 	const direct = parseBvidFromInput(trimmed);
 	if (direct) return direct;
@@ -99,24 +102,27 @@ export async function resolveBvid(input: string, signal?: AbortSignal): Promise<
 	const code = parseB23Code(trimmed);
 	if (code) return resolveB23Code(code, signal);
 
-	throw new BilibiliError('无法从输入中解析出 BV 号，请粘贴完整的视频链接或纯 BV 号');
+	throw new BilibiliError(t('errNoBvid'));
 }
 
 /** 将 Bilibili API 业务错误码转换为用户可读消息 */
 function mapApiError(code: number, message: string): string {
 	if (code === -412 || code === -352) {
-		return '触发 Bilibili 风控，请求被拦截。请稍后重试，或在设置中配置 Bilibili Cookie 后再试';
+		return t('errRiskControl');
 	}
 	if (code === -404 || code === 62002) {
-		return '视频不存在或已被删除';
+		return t('errVideoNotFound');
 	}
 	if (code === 62012) {
-		return '视频仅 UP 主自己可见，无法获取';
+		return t('errVideoPrivate');
 	}
 	if (code === -400) {
-		return `Bilibili 接口请求错误${message ? `：${message}` : ''}`;
+		return `${t('errBiliBadRequest', { message: '' })}${message ? `${t('errBiliMessageSuffix')}${message}` : ''}`;
 	}
-	return `Bilibili 接口返回错误（code=${code}）${message ? `：${message}` : ''}`;
+	return t('errBiliGeneric', {
+		code,
+		message: message ? `${t('errBiliMessageSuffix')}${message}` : '',
+	});
 }
 
 interface ApiEnvelope {
@@ -130,25 +136,45 @@ async function getApiEnvelope(url: string, cookie: string, signal?: AbortSignal)
 	const { status, text: rawText } = await fetchTextWithRetry(
 		url,
 		bilibiliHeaders(cookie),
-		'Bilibili 网络请求失败',
+		t('errBiliNetwork'),
 		signal,
 	);
 
 	const json = safeParseJson(rawText);
 	if (json === null) {
-		throw new BilibiliError(`Bilibili 接口返回了无法解析的内容（HTTP ${status}）`);
+		throw new BilibiliError(t('errBiliUnparseable', { status }));
 	}
 	const record = asRecord(json);
 	const code = asNumber(record?.code);
 	const message = asString(record?.message);
 	if (status < 200 || status >= 300) {
 		if (code !== 0) throw new BilibiliError(mapApiError(code, message));
-		throw new BilibiliError(`Bilibili 接口请求失败（HTTP ${status}）`);
+		throw new BilibiliError(t('errBiliHttp', { status }));
 	}
 	if (code !== 0) {
 		throw new BilibiliError(mapApiError(code, message));
 	}
 	return { code, message, data: record?.data };
+}
+
+/** 从接口数据中提取分P列表；无 pages 字段时回退为以主 cid 构成的单分P */
+function extractPages(record: Record<string, unknown>, fallbackCid: number, fallbackTitle: string): VideoPage[] {
+	const pages: VideoPage[] = [];
+	for (const rawPage of asArray(record.pages)) {
+		const pageRecord = asRecord(rawPage);
+		const pageCid = asNumber(pageRecord?.cid);
+		if (pageCid <= 0) continue;
+		const pageNo = asNumber(pageRecord?.page) || pages.length + 1;
+		pages.push({
+			cid: pageCid,
+			page: pageNo,
+			title: asString(pageRecord?.part).trim() || `P${pageNo}`,
+		});
+	}
+	if (pages.length === 0) {
+		pages.push({ cid: fallbackCid, page: 1, title: fallbackTitle });
+	}
+	return pages;
 }
 
 /** 把接口/页面数据中的视频字段归一化为 VideoMeta；解析失败返回 null（导出供单元测试） */
@@ -162,14 +188,14 @@ export function toVideoMeta(raw: unknown, bvid: string): VideoResource | null {
 	const meta: VideoMeta = {
 		bvid: asString(record.bvid) || bvid,
 		title,
-		author: asString(owner?.name).trim() || '未知作者',
+		author: asString(owner?.name).trim() || t('untitledAuthor'),
 		publishDate: asNumber(record.pubdate),
 		duration: asNumber(record.duration),
 		desc: asString(record.desc).trim(),
 		cover: asString(record.pic),
 		url: `https://www.bilibili.com/video/${asString(record.bvid) || bvid}/`,
 	};
-	return { meta, cid };
+	return { meta, cid, pages: extractPages(record, cid, title) };
 }
 
 /** 通过 x/web-interface/view 接口获取视频元数据 */
@@ -181,7 +207,7 @@ async function fetchVideoResourceByApi(bvid: string, cookie: string, signal?: Ab
 	);
 	const resource = toVideoMeta(envelope.data, bvid);
 	if (resource) return resource;
-	throw new BilibiliError('无法从 Bilibili 接口返回中解析视频元数据，接口结构可能已变更');
+	throw new BilibiliError(t('errMetaParseApi'));
 }
 
 /**
@@ -219,21 +245,21 @@ async function fetchVideoResourceByPage(bvid: string, cookie: string, signal?: A
 	const { status, text: html } = await fetchTextWithRetry(
 		`https://www.bilibili.com/video/${bvid}/`,
 		bilibiliHeaders(cookie),
-		'视频页面请求失败',
+		t('errBiliPageRequest'),
 		signal,
 	);
 	if (status < 200 || status >= 300) {
-		throw new BilibiliError(`视频页面请求失败（HTTP ${status}）`);
+		throw new BilibiliError(`${t('errBiliPageRequest')}（HTTP ${status}）`);
 	}
 	if (html.length < 500) {
-		throw new BilibiliError('视频页面返回内容异常，可能被风控拦截');
+		throw new BilibiliError(t('errBiliPageBlocked'));
 	}
 	const stateJson = extractJsonAfterMarker(html, 'window.__INITIAL_STATE__=');
 	const parsed = stateJson ? safeParseJson(stateJson) : null;
 	const videoData = pick(parsed, 'videoData');
 	const resource = toVideoMeta(videoData, bvid);
 	if (resource) return resource;
-	throw new BilibiliError('无法从视频页面解析视频元数据，页面结构可能已变更');
+	throw new BilibiliError(t('errMetaParsePage'));
 }
 
 /** 获取视频元数据：先走公开接口，失败时尝试页面解析兜底 */
@@ -247,7 +273,7 @@ export async function fetchVideoResource(bvid: string, cookie: string, signal?: 
 		} catch (pageError) {
 			if (pageError instanceof CancelledError) throw pageError;
 			throw new BilibiliError(
-				`${describeError(apiError)}；页面解析兜底也失败：${describeError(pageError)}`,
+				t('errBiliBothFailed', { api: describeError(apiError), page: describeError(pageError) }),
 			);
 		}
 	}
@@ -304,19 +330,14 @@ export function pickSubtitleTrack(tracks: SubtitleTrack[], langPrefs: string): S
 
 /** 下载字幕 JSON 并拼接为带时间戳的纯文本，轨道来源信息在构造时一并填入 */
 export async function fetchSubtitleContent(track: SubtitleTrack, signal?: AbortSignal): Promise<SubtitleResult> {
-	const { status, text: rawText } = await fetchTextWithRetry(
-		track.url,
-		{},
-		'字幕内容下载失败',
-		signal,
-	);
+	const { status, text: rawText } = await fetchTextWithRetry(track.url, {}, t('errSubtitleDownload'), signal);
 	if (status < 200 || status >= 300) {
-		throw new BilibiliError(`字幕内容下载失败（HTTP ${status}）`);
+		throw new BilibiliError(`${t('errSubtitleDownload')}（HTTP ${status}）`);
 	}
 	const json = safeParseJson(rawText);
 	const rawLines = asArray(pick(json, 'body'));
 	if (rawLines.length === 0) {
-		throw new BilibiliError('字幕内容为空（接口结构可能已变更或字幕尚未生成）');
+		throw new BilibiliError(t('errSubtitleEmpty'));
 	}
 
 	type Line = { from: number; content: string };
@@ -328,7 +349,7 @@ export async function fetchSubtitleContent(track: SubtitleTrack, signal?: AbortS
 		lines.push({ from: asNumber(record?.from), content });
 	}
 	if (lines.length === 0) {
-		throw new BilibiliError('字幕内容为空（接口结构可能已变更或字幕尚未生成）');
+		throw new BilibiliError(t('errSubtitleEmpty'));
 	}
 	lines.sort((a, b) => a.from - b.from);
 
@@ -363,13 +384,11 @@ export async function fetchBilibiliResource(
 	throwIfCancelled(signal);
 	const tracks = await fetchSubtitleTracks(resource.meta.bvid, resource.cid, cookie, signal);
 	if (tracks.length === 0) {
-		throw new BilibiliError(
-			'未找到可用字幕。可能原因：视频没有 CC 字幕；AI 字幕需要登录态（可在设置中配置 Bilibili Cookie 后重试）；或接口未返回字幕列表。',
-		);
+		throw new BilibiliError(t('errNoSubtitle'));
 	}
 	const track = pickSubtitleTrack(tracks, langPrefs);
 	if (!track) {
-		throw new BilibiliError('字幕轨道选择失败，接口返回数据异常');
+		throw new BilibiliError(t('errTrackPick'));
 	}
 	const subtitle = await fetchSubtitleContent(track, signal);
 	return { resource, subtitle, tracks };

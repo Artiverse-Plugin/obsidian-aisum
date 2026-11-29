@@ -1,4 +1,5 @@
-import { Plugin, type WorkspaceLeaf } from 'obsidian';
+import { Notice, Plugin, type WorkspaceLeaf } from 'obsidian';
+import { setLocale, t } from './i18n';
 import { AiSummarySettingTab } from './settings';
 import { SummaryView } from './views/SummaryView';
 import { DEFAULT_SETTINGS, VIEW_TYPE_AI_SUMMARY } from './types';
@@ -13,19 +14,44 @@ export default class AiSummaryPlugin extends Plugin {
 
 	async onload() {
 		await this.loadSettings();
+		setLocale(this.settings.uiLanguage);
 
 		this.registerView(VIEW_TYPE_AI_SUMMARY, (leaf: WorkspaceLeaf) => new SummaryView(leaf, this));
 
-		this.addRibbonIcon('sparkles', '打开 AI 总结', () => {
+		this.addRibbonIcon('sparkles', t('ribbonTooltip'), () => {
 			void this.activateSummaryView();
 		});
 
 		this.addCommand({
 			id: 'open-ai-summary',
-			name: '打开 AI 总结页面',
+			name: t('cmdOpenView'),
 			callback: () => {
 				void this.activateSummaryView();
 			},
+		});
+
+		this.addCommand({
+			id: 'summarize-from-clipboard',
+			name: t('cmdClipboard'),
+			callback: async () => {
+				let text = '';
+				try {
+					text = await navigator.clipboard.readText();
+				} catch {
+					// 无权限或不支持读取时按空处理，打开页面后手动粘贴
+					new Notice(t('noticeClipboardReadFail'));
+				}
+				if (!text.trim()) {
+					new Notice(t('noticeClipboardEmpty'));
+				}
+				await this.openSummaryWithInput(text);
+			},
+		});
+
+		// 外部入口：obsidian://bilibili-aisum?input=<视频链接或 BV 号>
+		// 可配合浏览器书签脚本（bookmarklet）一键把当前页送入总结
+		this.registerObsidianProtocolHandler('bilibili-aisum', (params) => {
+			void this.openSummaryWithInput(params.input ?? params.url ?? params.bv ?? '');
 		});
 
 		this.addSettingTab(new AiSummarySettingTab(this.app, this));
@@ -52,6 +78,13 @@ export default class AiSummaryPlugin extends Plugin {
 		}
 		const leaf = workspace.getLeaf(true);
 		await leaf.setViewState({ type: VIEW_TYPE_AI_SUMMARY, active: true });
+	}
+
+	/** 打开总结视图；提供输入时自动开始总结 */
+	async openSummaryWithInput(input: string): Promise<void> {
+		await this.activateSummaryView();
+		const view = this.app.workspace.getLeavesOfType(VIEW_TYPE_AI_SUMMARY)[0]?.view;
+		if (view instanceof SummaryView) view.runWithInput(input);
 	}
 
 	async loadSettings() {
