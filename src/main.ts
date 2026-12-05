@@ -22,6 +22,8 @@ export default class AiSummaryPlugin extends Plugin {
 	private settingsTab?: AiSummarySettingTab;
 	/** 语言切换监听：总结视图注册重建回调，切换后即时刷新静态文案 */
 	private localeChangeListeners = new Set<() => void>();
+	/** 设置变更监听：总结视图注册回调，外观类设置（强调色 / 封面 / 面板）修改后即时生效 */
+	private settingsChangeListeners = new Set<() => void>();
 
 	async onload() {
 		await this.loadSettings();
@@ -149,6 +151,7 @@ export default class AiSummaryPlugin extends Plugin {
 			this.settingsTab.rerender();
 		}
 		this.notifyLocaleChange();
+		this.notifySettingsChange();
 	}
 
 	/** 应用界面语言并通知打开中的视图刷新静态文案 */
@@ -167,8 +170,20 @@ export default class AiSummaryPlugin extends Plugin {
 		};
 	}
 
+	/** 设置变更监听注册；返回注销函数 */
+	onSettingsChange(listener: () => void): () => void {
+		this.settingsChangeListeners.add(listener);
+		return () => {
+			this.settingsChangeListeners.delete(listener);
+		};
+	}
+
 	private notifyLocaleChange(): void {
 		for (const listener of [...this.localeChangeListeners]) listener();
+	}
+
+	private notifySettingsChange(): void {
+		for (const listener of [...this.settingsChangeListeners]) listener();
 	}
 
 	/** 从手动笔记的「原始字幕」附录提取转写，预填手动模式并立即重新总结 */
@@ -209,5 +224,7 @@ export default class AiSummaryPlugin extends Plugin {
 			this.saveTimer = null;
 			void this.saveData({ ...this.settings, version: SETTINGS_DATA_VERSION });
 		}, SETTINGS_SAVE_DEBOUNCE_MS);
+		// 内存态此刻已更新即可通知：监听方只读取设置，不依赖磁盘落盘（落盘由上方防抖合并）
+		this.notifySettingsChange();
 	}
 }

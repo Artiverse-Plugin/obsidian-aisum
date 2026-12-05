@@ -16,8 +16,25 @@ export function resolvePromptTemplate(settings: AiSummarySettings): string {
 
 /** 分段字符上限常量已移至 DEFAULT_SETTINGS.chunkCharLimit（可由用户按模型上下文调整） */
 
-/** 分段提炼的并发请求数：加速长字幕总结，同时避免触发服务商限流 */
+/** 分段提炼的默认并发请求数：加速长字幕总结，同时避免触发服务商限流（可由 distillConcurrency 设置调整） */
 const DISTILL_CONCURRENCY = 3;
+/** 分段提炼并发数上限（设置页档位与运行时钳制共用） */
+export const DISTILL_CONCURRENCY_MAX = 5;
+
+/** 生效的分段提炼并发数：设置钳制到 1-5，非法值回退默认（导出供单元测试） */
+export function resolveDistillConcurrency(settings: AiSummarySettings): number {
+	const value = Math.floor(settings.distillConcurrency);
+	return Number.isFinite(value) && value >= 1 && value <= DISTILL_CONCURRENCY_MAX ? value : DISTILL_CONCURRENCY;
+}
+
+/**
+ * 在渲染后的提示词末尾追加「附加指令」段；设置为空时原样返回。
+ * 短字幕与分段汇总两条路径共用，保证附加要求始终送达最终总结（导出供单元测试）。
+ */
+export function appendExtraInstructions(prompt: string, extraInstructions?: string): string {
+	const trimmed = extraInstructions?.trim() ?? '';
+	return trimmed ? `${prompt}\n\n${t('extraInstructionsHeader')}\n${trimmed}` : prompt;
+}
 
 export interface SummarizeProgress {
 	current: number;
@@ -146,6 +163,7 @@ async function distillChunks(
 	chunks: string[],
 	onProgress?: (progress: SummarizeProgress) => void,
 	signal?: AbortSignal,
+	concurrency = DISTILL_CONCURRENCY,
 ): Promise<{ partials: string[]; failedCount: number; usage: TokenUsage | null }> {
 	const total = chunks.length;
 	const partials: string[] = new Array<string>(total).fill('');
@@ -153,7 +171,7 @@ async function distillChunks(
 
 	const failed = await runChunkPool({
 		indexes: chunks.map((_, index) => index),
-		concurrency: DISTILL_CONCURRENCY,
+		concurrency,
 		signal,
 		run: async (index) => {
 			const chunk = chunks[index];
@@ -180,7 +198,8 @@ async function distillChunks(
 
 /**
  * 生成视频总结。短字幕直接套用提示词模板；长字幕先并发逐块提炼要点，再用模板汇总，
- * 避免超出模型上下文。弹幕与视频章节（如提供）作为补充材料拼入最终提示词。
+ * 避免超出模型上下文。弹幕与视频章节（如提供）作为补充材料拼入最终提示词；
+ * 设置中的附加指令追加在模板之后，两条路径一致生效。
  */
 export async function summarizeVideo(
 	settings: AiSummarySettings,
@@ -205,6 +224,12 @@ export async function summarizeVideo(
 		duration: formatDuration(meta.duration),
 		pubdate: formatUnixDate(meta.publishDate) || t('unknownDate'),
 	};
+	/** 渲染提示词模板并追加附加指令 */
+	const renderPrompt = (subtitle: string): string =>
+		appendExtraInstructions(
+			renderTemplate(resolvePromptTemplate(settings), { ...baseVars, subtitle }),
+			settings.extraInstructions,
+		);
 	const danmakuBlock = danmaku?.trim()
 		? `\n\n${t('danmakuSectionHeader')}\n${danmaku.trim()}`
 		: '';
@@ -220,10 +245,7 @@ export async function summarizeVideo(
 	const chunks = splitTranscript(trimmed, Math.max(1, Math.floor(settings.chunkCharLimit)));
 	if (chunks.length <= 1) {
 		onProgress?.({ current: 1, total: 1 });
-		const user = renderTemplate(resolvePromptTemplate(settings), {
-			...baseVars,
-			subtitle: `${trimmed}${chaptersBlock}${danmakuBlock}`,
-		});
+		const user = renderPrompt(`${trimmed}${chaptersBlock}${danmakuBlock}`);
 		const result = await completeOrStream(
 			params,
 			[{ role: 'system', content: system }, { role: 'user', content: user }],
@@ -233,14 +255,22 @@ export async function summarizeVideo(
 		return { summary: result.content, chunked: false, chunkCount: 1, usage: result.usage, failedChunks: 0 };
 	}
 
-	const distill = await distillChunks(params, meta, language, chunks, onProgress, signal);
+	const distill = await distillChunks(
+		params,
+		meta,
+		language,
+		chunks,
+		onProgress,
+		signal,
+		resolveDistillConcurrency(settings),
+	);
 	const merged = distill.partials.filter((p) => p.trim()).join('\n\n');
 	if (!merged.trim()) throw new LlmError(t('errDistillEmpty'));
 
 	throwIfCancelled(signal);
 	onProgress?.({ current: chunks.length + 1, total: chunks.length + 1 });
 	const finalSubtitle = `${t('llmChunkedPrefix')}\n\n${merged}${chaptersBlock}${danmakuBlock}`;
-	const user = renderTemplate(resolvePromptTemplate(settings), { ...baseVars, subtitle: finalSubtitle });
+	const user = renderPrompt(finalSubtitle);
 	const result = await completeOrStream(
 		params,
 		[{ role: 'system', content: system }, { role: 'user', content: user }],

@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+	composeSummaryMarkdown,
 	escapeYaml,
 	formatDate,
 	formatDateTime,
 	formatDuration,
+	formatShortDateTime,
 	formatSubtitleTimestamp,
 	linkifyTimestamps,
 	normalizeOutputDir,
@@ -126,5 +128,26 @@ describe('linkifyTimestamps', () => {
 	});
 	it('已带其他前缀的行保持原样', () => {
 		expect(linkifyTimestamps('引用：01:20 出现', url, 600)).toBe('引用：01:20 出现');
+	});
+});
+
+describe('formatShortDateTime', () => {
+	it('按本地时间输出到分钟；无效日期返回空串', () => {
+		expect(formatShortDateTime(new Date(2024, 0, 15, 9, 5, 3))).toBe('2024-01-15 09:05');
+		expect(formatShortDateTime(new Date(Number.NaN))).toBe('');
+	});
+});
+
+describe('composeSummaryMarkdown', () => {
+	it('正文未以标题开头时补一级标题', () => {
+		expect(composeSummaryMarkdown('标题', '## 一句话摘要\n正文')).toBe('# 标题\n\n## 一句话摘要\n正文');
+	});
+	it('正文已以同名一级标题开头时不重复添加（容忍首部空行与标题两侧空白）', () => {
+		expect(composeSummaryMarkdown('标题', '# 标题\n## 一句话摘要')).toBe('# 标题\n## 一句话摘要');
+		expect(composeSummaryMarkdown('标题', '\n\n#  标题  \n正文')).toBe('#  标题  \n正文');
+	});
+	it('一级标题文字不同，或首个标题并非一级标题时照常补标题', () => {
+		expect(composeSummaryMarkdown('标题', '# 另一个标题\n正文')).toBe('# 标题\n\n# 另一个标题\n正文');
+		expect(composeSummaryMarkdown('标题', '## 标题\n正文')).toBe('# 标题\n\n## 标题\n正文');
 	});
 });

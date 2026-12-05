@@ -12,26 +12,32 @@ Paste a Bilibili video link or BV id and the plugin automatically fetches video 
 - Input support: full video URLs (with query params), `b23.tv` short links, plain BV ids, `av` ids
 - Manual transcript fallback: switch to "Manual transcript" mode and paste a transcript to produce the same structured summary note (works for subtitle-less videos, podcasts and lectures)
 - Edit-transcript re-summarize: one click moves the fetched subtitles into manual mode so you can trim intros/outros/ad segments and re-summarize (keeps the original video attribution and can update the same note)
+- Quick settings on the summary page: the gear button in the page header switches API profile / prompt preset / danmaku / auto save in place and links to the full settings; appearance changes apply to open summary views instantly
 - Multiple API profiles: maintain several "URL + key + model + sampling params" sets and switch in the settings (keys stored locally only)
 - Multiple prompt presets: maintain several prompt templates and switch in the settings; template edits only apply to the active preset
+- Additional instructions: extra requirements appended after the prompt template (e.g. "keep it under 500 words", "compare in a table") without editing the template itself
 - Model list fetching: fetch available model IDs from the provider (`/models`) in one click; pick from a dropdown with manual input as fallback
-- Batch summarization: paste multiple links at once; they are processed sequentially or with adjustable concurrency (1-3), a queue panel shows per-item status, failed items can retry individually or all at once, and you can cancel anytime. Notes saved during a batch are not opened automatically, avoiding a flood of tabs
+- Custom request parameters: a JSON object per API profile sent with every request (provider-specific parameters such as `thinking` or `top_p`); cannot override the model, messages, streaming or sampling parameters
+- Batch summarization: paste multiple links at once; they are processed sequentially or with adjustable concurrency (1-3), a queue panel shows per-item status and overall progress, failed items can retry individually or all at once, and you can cancel anytime. Notes saved during a batch are not opened automatically, avoiding a flood of tabs
 - Automatic video metadata: title, author, publish date, duration, cover, etc.
 - Multi-part (multi-P) videos: when multiple parts are detected, switch parts in-page and re-summarize with one click; the `?p=N` parameter in the link selects that part automatically (a clear error is shown if the part does not exist)
 - Automatic subtitles (CC / AI subtitles) joined in chronological order as `[mm:ss] content` plain text; switch tracks in-page when multiple tracks exist
-- Long-subtitle chunking: key points distilled concurrently (3-way), then merged into the final summary to stay within model context; segments that still fail after retries are skipped and disclosed in the note
+- Long-subtitle chunking: key points distilled concurrently (concurrency adjustable, 1-5), then merged into the final summary to stay within model context; segments that still fail after retries are skipped and disclosed in the note
 - Streaming output: watch the summary as it is generated (falls back to a single response automatically if the provider doesn't support streaming; the connection is closed on streaming idle timeout; falls back to a single request when streaming is blocked by cross-origin policy)
 - Video chapters (view points): the uploader-provided chapter timeline is fetched together with subtitles (no extra request) and provided to the model for the chapter notes section; omitted for videos without chapters
 - Raw transcript saving (optional): append a collapsed appendix to the note, or write a companion transcript .md file in the output folder for retrieval and further processing
+- File name template: customize note file names with `{{bvid}}`, `{{title}}`, `{{author}}`, `{{year}}`, `{{month}}`, `{{date}}` (save date) and `{{pubdate}}` (publish date)
 - Token usage tracking: the generated note records the tokens consumed (accumulated across distill segments; always available without streaming, and in streaming mode it depends on the provider returning usage), also written to frontmatter as the numeric `tokens_total` field (aggregatable in Dataview)
+- Optional generation notes: the chunking / token-usage notes can be kept out of the note and shown only in the footer of the result card on the summary page (with usage / segment / subtitle-line stats)
 - Parameter compatibility: newer OpenAI reasoning models (o-series / gpt-5) automatically use `max_completion_tokens`
-- Danmaku-assisted summary (experimental, off by default): danmaku sampled evenly over time as supplementary viewer-reaction context
-- History: recent summaries derived from the vault (available across sessions); open a note or re-summarize with one click
+- Danmaku-assisted summary (experimental, off by default): danmaku sampled evenly over time as supplementary viewer-reaction context; the sample size is adjustable (50-2000)
+- History: recent summaries derived from the vault (available across sessions); open a note or re-summarize with one click; the panel can be hidden
 - Structured Markdown output: one-line summary / key points / detailed summary / chapter notes / key concepts / quotes / action items
-- Timestamps in chapter notes are automatically converted into clickable video jump links (`?t=seconds`)
-- One-click Anki export: builds a Pipe-separated CSV from the "Key concepts" section (importable in Anki 2.1.55+)
+- Timestamps in chapter notes are automatically converted into clickable video jump links (`?t=seconds`); can be turned off to keep plain-text timestamps
+- One-click Anki export: builds a Pipe-separated CSV from the "Key concepts" section (importable in Anki 2.1.55+); the section keywords are configurable (e.g. parse "Action items" instead)
 - Optional YAML frontmatter (title, source, BV id, author, publish date, duration, link, model, etc.) plus `pubdate` / `duration_seconds` numeric fields for Dataview sorting and aggregation
 - Optional cover image embedded under the note title
+- Summary page appearance: stage stepper, video info card with cover thumbnail, result card toolbar (copy / save / export Anki / edit transcript / open note), optional auto-copy to the clipboard; the accent color follows the Obsidian theme or a fixed hue, and narrow sidebars switch to a compact layout automatically
 - Custom note tags (empty = defaults based on the interface language); an English default prompt template is used when the interface language is English
 - Existing-summary detection: finds previous summaries for the same video vault-wide by BV id (not limited to the output folder); update the latest note — the original created time and old tags are preserved, and the overwrite semantics are stated in the dialog; "apply to all" during batch runs
 - Quick-entry command: "Re-summarize the current note" (available for notes with a BV id, or manual notes with a "Raw transcript" appendix)
@@ -69,24 +75,36 @@ The settings tab contains the following options (stored in local `data.json`, wh
 | Temperature | `0.3` | Sampling temperature, 0-2 |
 | Max tokens | `4096` | Max tokens per reply; 0 means no limit |
 | Timeout (seconds) | `120` | Per-request AI timeout |
+| Custom request parameters | empty | A JSON object of provider-specific parameters (e.g. thinking, top_p) sent with every request; cannot override model, messages, stream, stream_options or the sampling parameters; saved per profile |
 | Segment char limit | `6000` | Max characters per chunk when splitting long subtitles by line boundaries (1000-100000) |
 | Summary prompt template | built-in | Supports the `{{title}}`, `{{author}}`, `{{language}}`, `{{subtitle}}`, `{{url}}`, `{{bvid}}`, `{{duration}}`, `{{pubdate}}` placeholders |
 | Prompt presets | `Default` | Switch between multiple prompt templates; template edits only apply to the active preset |
+| Additional instructions | empty | Extra requirements appended after the prompt template (e.g. "keep it under 500 words"); empty = nothing appended |
 | Summary language | `中文` (Chinese) | Language for the generated summary |
 | Subtitle language priority | `zh-CN, ai-zh, en` | Comma-separated codes matched by priority; empty = first available track |
+| Distill concurrency | `3` | How many distill requests run at once for long subtitles (1-5); lower it if your provider rate-limits often |
+| Timestamp jump links | on | Convert line-leading timestamps into clickable video jump links; off keeps plain-text timestamps |
+| Auto-copy summary | off | Copy the summary Markdown to the clipboard once generated |
 | Output folder | `AI总结` | Relative to the vault root, created automatically; supports date variables {{year}}/{{month}}/{{date}}; empty = vault root |
+| File name template | `{{bvid}}-{{title}}` | How note file names are built; supports `{{bvid}}`, `{{title}}`, `{{author}}`, `{{year}}`, `{{month}}`, `{{date}}`, `{{pubdate}}`. Manual transcripts have no BV id and always use the title |
 | Write frontmatter | on | Write video metadata at the top of the note |
 | Embed cover image | off | Embed the remote cover under the note title (loads online in reading view) |
 | Save raw transcript | off | Off / collapsed appendix in note / companion transcript file in output folder |
+| Write generation notes | on | Write the chunking / token-usage notes into the note body; when off they are only shown on the summary page |
 | Note tags | empty | Comma-separated custom tags; empty = defaults based on the interface language (`ai-summary, bilibili, 视频笔记`) |
 | Auto save | on | Save to the vault automatically when the summary is ready |
 | Open note after save | on | Open the saved note in a new tab; always skipped during batch runs |
 | File conflict strategy | append timestamp | Overwrite / append timestamp / ask |
 | Batch concurrency | 1 | How many videos to process at once during batch summarization (1-3, sequential by default) |
 | History entries | 8 | Number of recent summaries shown in the history panel (1-50) |
+| Anki card sections | empty | Heading keywords (comma-separated) to parse Q/A cards from when exporting to Anki; empty = "Key concepts" |
+| Accent color | blue | Theme color for buttons, progress and selected states on the summary page; "Follow Obsidian theme" or indigo / purple / teal |
+| Show video cover | on | Show a cover thumbnail in the video info card on the summary page (remote image loaded from the Bilibili image CDN) |
+| Show recent summaries panel | on | List recent summary notes at the bottom of the summary page; click to open or re-summarize |
 | Bilibili cookie | empty | Optional; for login-only content such as AI subtitles, with a one-click validity test |
 | Streaming output | on | Show the summary as it is generated |
 | Danmaku-assisted summary | off | Provide sampled danmaku to the model as supplementary material (experimental) |
+| Danmaku sample size | `600` | Maximum number of danmaku provided when danmaku-assisted summary is on (50-2000); more items cost more tokens |
 
 Privacy notes:
 
@@ -98,10 +116,11 @@ Privacy notes:
 1. Fill in the API base URL, API key and model in the settings; click **Test** to verify connectivity
 2. Click the ✨ ribbon icon or run the **Open AI summary view** command; you can also run **Summarize Bilibili link from clipboard** to summarize a copied link in one step
 3. Paste a Bilibili video link (e.g. `https://www.bilibili.com/video/BV1xx411c7mD?p=1`), a `b23.tv` short link or a plain BV id; paste multiple links at once for batch summarization; subtitle-less content can be summarized via the "Manual transcript" mode
-4. Click **Summarize**; the page shows: parsing input → fetching metadata → fetching subtitles → summarizing (long subtitles show segment progress). Click **Cancel** to abort anytime
-5. When finished, the page shows video metadata and a Markdown preview; multi-part videos and multiple subtitle tracks show switch bars — click to re-summarize with the new part / track
-6. With auto save on, the note is written to the vault directly (if an existing summary for the same video is found, you are asked to update it or save as a new file); otherwise click **Save to vault**. Whether the note opens automatically follows the "Open note after save" setting (always skipped during batch runs)
-7. The generated note opens in a new tab after saving
+4. Click **Summarize**; the stage stepper lights up through parse → metadata → subtitles → summarize → save, and the status pill shows the current progress (long subtitles show segment progress). Click **Cancel** to abort anytime
+5. When finished, the page shows the video info card (cover thumbnail + part / subtitle-track switch bars) and the result card; for multi-part videos and multiple subtitle tracks, click a chip to re-summarize with the new part / track
+6. With auto save on, the note is written to the vault directly (if an existing summary for the same video is found, you are asked to update it or save as a new file); otherwise click **Save to vault** in the result card toolbar. Whether the note opens automatically follows the "Open note after save" setting (always skipped during batch runs)
+7. The toolbar also offers **Copy** (summary Markdown), **Export Anki** and **Edit transcript**, plus **Open note** once a note has been saved; the footer of the result card shows the generation notes and usage stats
+8. Click the gear button in the page header to open quick settings: switch API profile, prompt preset, danmaku and auto save in place, or jump to the full settings
 
 External entry: open `obsidian://bilibili-aisum?input=<video link or BV id>` (URL-encoded) from anywhere, e.g. a browser bookmarklet:
 
@@ -149,7 +168,8 @@ tags:
 Using this plugin makes network requests to the following services:
 
 1. **Bilibili public APIs** (`api.bilibili.com`, `www.bilibili.com`): fetch video metadata and subtitles; if a cookie is configured it is sent with those requests for login state
-2. **Your configured AI API provider**: the video title, author and subtitle text are sent there to generate the summary
+2. **Bilibili image CDN**: loads the cover thumbnail shown in the summary page's video info card (turn off "Show video cover" to disable)
+3. **Your configured AI API provider**: the video title, author and subtitle text are sent there to generate the summary
 
 Other than the above, the plugin sends no data anywhere else.
 
@@ -188,8 +208,8 @@ src/
   main.ts                  # Plugin entry: lifecycle, view registration, ribbon, commands, protocol entry, settings migration
   types.ts                 # Settings & domain types, defaults, default prompt template
   i18n/                    # UI messages (zh / en) and the t() lookup
-  settings/                # Settings tab (index, declarative rendering + search definitions), profile/preset management (profiles), migration (migrate), validation components (helpers)
-  views/                   # Summary view: orchestration + DOM / metadata-card / history / queue-panel components
+  settings/                # Settings tab: declarative rendering + search definitions (index), shared row builders (builders), newer setting rows (rows-extra), profile/preset management (profiles), migration (migrate), validation components (helpers)
+  views/                   # Summary view: orchestration (SummaryView), DOM skeleton (summary-dom), stage stepper (stepper), quick settings (quick-settings), and the metadata-card / history / queue-panel components
   services/bilibili.ts     # BV/av parsing, metadata (API + page fallback), subtitle & chapter fetching, cookie check
   services/danmaku.ts      # Danmaku fetching, XML parsing and sampling
   services/openai-client.ts# OpenAI-compatible client: single calls, SSE streaming, error mapping, retries (incl. Retry-After)

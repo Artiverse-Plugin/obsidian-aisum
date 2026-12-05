@@ -1,7 +1,7 @@
 import { ItemView, MarkdownRenderer, Notice, TFile, type WorkspaceLeaf } from 'obsidian';
 import { t } from '../i18n';
 import type AiSummaryPlugin from '../main';
-import { buildAnkiCsv, parseAnkiCards } from '../services/anki';
+import { buildAnkiCsv, parseAnkiCards, resolveAnkiSections } from '../services/anki';
 import {
 	BilibiliError,
 	fetchResourceByBvid,
@@ -10,7 +10,7 @@ import {
 	parsePageParam,
 	pickSubtitleTrack,
 } from '../services/bilibili';
-import { fetchDanmaku } from '../services/danmaku';
+import { fetchDanmaku, resolveDanmakuSampleLimit } from '../services/danmaku';
 import { summarizeVideo } from '../services/llm';
 import { getConfigError, toChatParams } from '../services/openai-client';
 import { saveAnkiCsv, saveSummaryToFile, saveTranscriptFile } from '../services/markdown';
@@ -29,14 +29,14 @@ import type {
 	VideoPage,
 } from '../types';
 import { CancelledError, throwIfCancelled } from '../utils/net';
-import { describeError, linkifyTimestamps } from '../utils/text';
+import { composeSummaryMarkdown, describeError, linkifyTimestamps } from '../utils/text';
 import { HistoryPanelView } from './history-panel';
 import type { HistoryEntry } from '../services/history';
 import { MetaCardView } from './meta-card';
-import { QueuePanelView } from './queue-panel';
-import type { QueueItem } from './queue-panel';
+import { BatchQueueState, QueuePanelView } from './queue-panel';
+import { QuickSettingsView } from './quick-settings';
 import { SummaryDom } from './summary-dom';
-import type { SummaryMode } from './summary-dom';
+import type { ResultToolState, SummaryMode } from './summary-dom';
 
 /** 各阶段状态文案（每次调用读取，保证语言切换后生效） */
 function statusLabel(stage: Exclude<SummaryStage, 'idle'>): string {
@@ -81,12 +81,11 @@ export class SummaryView extends ItemView {
 	private chapters: VideoChapter[] = [];
 	/** 「编辑字幕」转入手动模式时的来源视频元数据；用户重新编辑转写文本后清空 */
 	private manualSourceMeta: VideoMeta | null = null;
-	/** 语言切换注销句柄（视图关闭时注销） */
+	/** 语言切换 / 设置变更注销句柄（视图关闭时注销） */
 	private unregisterLocaleChange?: () => void;
+	private unregisterSettingsChange?: () => void;
 	/** 并发批量中串行化「已有总结」询问：前一次弹窗关闭后才弹出下一次，避免弹窗叠加 */
 	private existingSummaryAsk: Promise<void> = Promise.resolve();
-	/** 当前批量的队列状态（批量进行与结束后展示，可重试失败项） */
-	private queueItems: QueueItem[] = [];
 	/** 「应用到全部」策略：批量中首次选择后不再询问；新任务开始时重置 */
 	private existingSummaryPolicy: ExistingSummaryChoice | null = null;
 	/** 当前是否处于批量任务（决定更新弹窗是否提供「应用到全部」） */
@@ -96,11 +95,29 @@ export class SummaryView extends ItemView {
 	/** 流式预览缓冲 */
 	private streamBuffer = '';
 	private lastStreamRenderAt = 0;
+	/** 当前阶段与详情文案（页面重建后恢复展示） */
+	private stage: SummaryStage = 'idle';
+	private statusDetail = '';
+	/** 最近一次保存成功的笔记路径（「打开笔记」按钮使用）；新结果到来时清空 */
+	private lastSavedPath: string | null = null;
+	/** 各工具按钮自身的进行中状态（复制 / 保存 / 导出期间临时禁用对应按钮） */
+	private copying = false;
+	private saving = false;
+	private exporting = false;
+	/** 快捷设置面板是否展开（页面重建后恢复） */
+	private quickSettingsExpanded = false;
+	/** 已应用到页面的外观设置：仅在取值变化时重绘对应区域 */
+	private appliedAccent = 'blue';
+	private appliedShowCover = true;
+	private appliedShowHistory = true;
 
 	private dom!: SummaryDom;
 	private metaCard!: MetaCardView;
 	private historyPanel!: HistoryPanelView;
 	private queuePanel!: QueuePanelView;
+	/** 批量队列状态机（条目列表与状态流转，渲染委托给 queuePanel）；跨页面重建保留 */
+	private queue!: BatchQueueState;
+	private quickSettings!: QuickSettingsView;
 
 	constructor(leaf: WorkspaceLeaf, plugin: AiSummaryPlugin) {
 		super(leaf);
@@ -124,39 +141,69 @@ export class SummaryView extends ItemView {
 		void this.refreshHistory();
 		// 语言切换后重建静态文案并恢复结果展示；视图关闭时注销监听
 		this.unregisterLocaleChange = this.plugin.onLocaleChange(() => this.refreshLocale());
+		// 外观类设置（强调色 / 封面 / 历史面板）修改后即时生效，无需重开页面
+		this.unregisterSettingsChange = this.plugin.onSettingsChange(() => this.refreshAppearance());
 	}
 
 	async onClose(): Promise<void> {
 		this.unregisterLocaleChange?.();
+		this.unregisterSettingsChange?.();
 		this.contentEl.empty();
 	}
 
 	private render(): void {
-		this.dom = new SummaryDom(this.contentEl, {
-			onRun: () => {
-				// 主按钮：未运行时开始总结，运行中为取消
-				if (this.running) {
-					this.abortController?.abort();
-					return;
+		// 重建 DOM 前保留用户已输入的内容（语言切换时不丢失草稿）
+		const draft = this.dom
+			? {
+					input: this.dom.inputEl.value,
+					transcript: this.dom.transcriptEl.value,
+					title: this.dom.manualTitleEl.value,
+					url: this.dom.manualUrlEl.value,
 				}
-				void this.run();
+			: null;
+		const accent = this.plugin.settings.accentColor;
+		this.appliedAccent = accent;
+		this.dom = new SummaryDom(
+			this.contentEl,
+			{
+				onRun: () => {
+					// 主按钮：未运行时开始总结，运行中为取消
+					if (this.running) {
+						this.abortController?.abort();
+						return;
+					}
+					void this.run();
+				},
+				onSave: () => {
+					if (this.lastResult && !this.running) void this.save();
+				},
+				onAnki: () => {
+					if (this.lastResult && !this.running) void this.exportAnki();
+				},
+				onEditTranscript: () => this.transferToManual(),
+				onTranscriptEdit: () => {
+					// 用户重新编辑转写文本后，不再关联来源视频（避免错误更新他人笔记）
+					this.manualSourceMeta = null;
+				},
+				onModeChange: (mode) => this.setMode(mode),
+				onInputEnter: () => {
+					if (!this.running) void this.run();
+				},
+				onCopy: () => void this.copySummary(),
+				onOpenNote: () => {
+					if (this.lastSavedPath) void this.openSavedNote(this.lastSavedPath);
+				},
+				onToggleQuickSettings: () => this.toggleQuickSettings(),
 			},
-			onSave: () => {
-				if (this.lastResult && !this.running) void this.save();
-			},
-			onAnki: () => {
-				if (this.lastResult && !this.running) void this.exportAnki();
-			},
-			onEditTranscript: () => this.transferToManual(),
-			onTranscriptEdit: () => {
-				// 用户重新编辑转写文本后，不再关联来源视频（避免错误更新他人笔记）
-				this.manualSourceMeta = null;
-			},
-			onModeChange: (mode) => this.setMode(mode),
-			onInputEnter: () => {
-				if (!this.running) void this.run();
-			},
-		});
+			accent,
+		);
+		this.quickSettings = new QuickSettingsView(this.dom.quickSettingsEl, this.plugin);
+		if (draft) {
+			this.dom.inputEl.value = draft.input;
+			this.dom.transcriptEl.value = draft.transcript;
+			this.dom.manualTitleEl.value = draft.title;
+			this.dom.manualUrlEl.value = draft.url;
+		}
 		this.metaCard = new MetaCardView(this.dom.metaEl, {
 			onPageSelect: (page) => void this.switchPage(page),
 			onTrackSelect: (track) => void this.switchTrack(track),
@@ -165,45 +212,77 @@ export class SummaryView extends ItemView {
 		this.queuePanel = new QueuePanelView(
 			this.dom.queueEl,
 			(bvid) => void this.retryQueueItem(bvid),
-			(bvids) => void this.retryAllFailed(bvids),
+			() => void this.retryAllFailed(),
+			(path) => void this.openSavedNote(path),
 		);
-		this.setStatus('idle');
+		// 队列状态机跨重建保留（批量进度不因语言切换丢失），仅重新绑定到新的面板容器
+		if (this.queue) this.queue.bind(this.queuePanel);
+		else this.queue = new BatchQueueState(this.queuePanel);
+		this.setMode(this.manualMode ? 'manual' : 'video');
+		this.syncResultTools();
+		if (this.quickSettingsExpanded) this.toggleQuickSettings();
 	}
 
-	/** 语言切换后重建静态文案并恢复当前状态展示（结果/元数据卡片/队列/历史） */
+	/** 语言切换后重建静态文案并恢复当前状态展示（结果 / 元数据卡片 / 队列 / 历史） */
 	private refreshLocale(): void {
 		this.render();
 		if (this.running) {
 			this.setBusy(true);
+			this.setStatus(this.stage, this.statusDetail);
 		} else if (this.lastResult) {
-			this.setStatus('success', t('statusDoneFull'));
-			this.metaCard.render(this.lastResult.meta, this.lastResult.subtitle, this.tracks, this.pages, this.activePageCid);
-			this.dom.saveButtonEl.disabled = false;
-			this.dom.ankiButtonEl.disabled = false;
-			this.dom.editTranscriptButtonEl.disabled = false;
-			void this.renderPreview();
+			void this.showResult();
+			this.setStatus(
+				'success',
+				this.lastSavedPath ? t('statusSavedTemplate', { path: this.lastSavedPath }) : t('statusDoneFull'),
+			);
 		}
-		this.queuePanel.render(this.queueItems);
 		void this.refreshHistory();
 	}
 
+	/** 外观类设置变更后同步页面：仅在取值变化时重绘对应区域，并刷新展开中的快捷设置 */
+	private refreshAppearance(): void {
+		const settings = this.plugin.settings;
+		if (settings.accentColor !== this.appliedAccent) {
+			this.appliedAccent = settings.accentColor;
+			this.dom.setAccent(settings.accentColor);
+		}
+		if (settings.showCover !== this.appliedShowCover) {
+			this.appliedShowCover = settings.showCover;
+			if (this.lastResult) {
+				const { meta, subtitle } = this.lastResult;
+				this.renderMeta(meta, subtitle, this.tracks, this.pages, this.activePageCid);
+			}
+		}
+		if (settings.showHistory !== this.appliedShowHistory) {
+			this.appliedShowHistory = settings.showHistory;
+			void this.refreshHistory();
+		}
+		this.quickSettings.refresh();
+	}
+
+	/** 页头按钮：展开 / 收起快捷设置面板 */
+	private toggleQuickSettings(): void {
+		this.quickSettingsExpanded = this.quickSettings.toggle();
+		this.dom.toggleQuickSettings(this.quickSettingsExpanded);
+	}
+
 	private setStatus(stage: SummaryStage, detail?: string): void {
+		this.stage = stage;
+		this.statusDetail = detail ?? '';
 		const base = stage === 'idle' ? t('statusIdle') : statusLabel(stage);
-		const text = stage !== 'idle' && detail ? `${base} ${detail}` : base;
-		this.dom.statusEl.className = `aisum-status aisum-status-${stage}`;
-		this.dom.statusEl.empty();
-		this.dom.statusEl.createSpan({ cls: 'aisum-status-dot' });
-		this.dom.statusEl.createSpan({ text });
+		// 进行中：阶段名 + 进度详情（如「总结中… (2/5)」）；
+		// 终态：有详情时直接展示详情（「总结完成，已保存到…」），避免出现「完成 总结完成…」的叠字
+		const terminal = stage === 'success' || stage === 'error' || stage === 'cancelled';
+		const text = detail ? (terminal ? detail : `${base} ${detail}`) : base;
+		this.dom.setStatus(stage, text);
 	}
 
 	private showError(message: string): void {
-		this.dom.errorEl.setText(message);
-		this.dom.errorEl.show();
+		this.dom.showError(message);
 	}
 
 	private clearError(): void {
-		this.dom.errorEl.setText('');
-		this.dom.errorEl.hide();
+		this.dom.clearError();
 	}
 
 	/** 切换输入模式：视频链接 / 手动转写 */
@@ -219,21 +298,48 @@ export class SummaryView extends ItemView {
 		this.dom.runButtonEl.setText(busy ? t('btnCancelTask') : t('btnStart'));
 		this.dom.runButtonEl.toggleClass('aisum-btn-cancel', busy);
 		this.dom.setInputsDisabled(busy);
+		this.syncResultTools();
+	}
+
+	/** 结果卡片工具按钮的可用态：有结果且未运行时可用，各自的进行中状态单独禁用 */
+	private syncResultTools(): void {
+		const ready = !!this.lastResult && !this.running;
+		const state: ResultToolState = {
+			copy: ready && !this.copying,
+			save: ready && !this.saving,
+			anki: ready && !this.exporting,
+			edit: ready,
+			open: ready && !!this.lastSavedPath,
+		};
+		this.dom.setToolsEnabled(state);
 	}
 
 	private async renderPreview(): Promise<void> {
-		if (!this.lastResult) return;
+		const result = this.lastResult;
+		if (!result) return;
+		this.dom.showResult(this.plugin.settings.model.trim());
 		this.dom.previewEl.empty();
-		const markdown = `# ${this.lastResult.meta.title}\n\n${this.lastResult.summary}`;
+		const markdown = composeSummaryMarkdown(result.meta.title, result.summary);
 		await MarkdownRenderer.render(this.app, markdown, this.dom.previewEl, '', this);
-		this.dom.previewEl.show();
+		this.dom.renderResultFoot(result);
+		this.syncResultTools();
+	}
+
+	/** 有结果时的完整展示：视频信息卡片 + 渲染预览 + 工具按钮 */
+	private async showResult(): Promise<void> {
+		if (!this.lastResult) return;
+		const { meta, subtitle } = this.lastResult;
+		this.renderMeta(meta, subtitle, this.tracks, this.pages, this.activePageCid);
+		this.syncResultTools();
+		await this.renderPreview();
 	}
 
 	/** 创建流式预览处理器：节流刷新原始文本，结束后由 renderPreview 渲染为 Markdown */
 	private createStreamHandler(): (delta: string) => void {
 		this.streamBuffer = '';
-		this.dom.previewEl.empty();
-		this.dom.previewEl.show();
+		// 重置节流计时，让首个增量立即上屏
+		this.lastStreamRenderAt = 0;
+		this.dom.showStreaming();
 		return (delta) => {
 			this.streamBuffer += delta;
 			const now = Date.now();
@@ -248,10 +354,10 @@ export class SummaryView extends ItemView {
 	private async runTask(fn: (signal: AbortSignal) => Promise<void>): Promise<void> {
 		const controller = new AbortController();
 		this.abortController = controller;
+		// 新任务从空白的阶段步骤条开始
+		this.dom.stepper.reset();
 		this.setBusy(true);
 		this.clearError();
-		this.dom.saveButtonEl.disabled = true;
-		this.dom.editTranscriptButtonEl.disabled = true;
 		try {
 			await fn(controller.signal);
 		} catch (error) {
@@ -259,8 +365,7 @@ export class SummaryView extends ItemView {
 		} finally {
 			this.setBusy(false);
 			this.abortController = null;
-			this.dom.saveButtonEl.disabled = !this.lastResult;
-			this.dom.editTranscriptButtonEl.disabled = !this.lastResult;
+			this.syncResultTools();
 		}
 	}
 
@@ -276,17 +381,16 @@ export class SummaryView extends ItemView {
 
 		// 新任务的起始状态：清空上次结果与队列，隐藏上一轮的元数据与预览
 		this.lastResult = null;
+		this.lastSavedPath = null;
 		this.danmakuText = null;
 		this.chapters = [];
 		this.existingSummaryPolicy = null;
 		this.isBatchRun = false;
-		this.queueItems = [];
-		this.queuePanel.render(this.queueItems);
+		this.queue.reset();
 		this.dom.metaEl.hide();
 		this.dom.metaEl.empty();
-		this.dom.previewEl.hide();
-		this.dom.previewEl.empty();
-		this.dom.ankiButtonEl.disabled = true;
+		this.dom.hideResult();
+		this.syncResultTools();
 		const notes: string[] = [];
 
 		await this.runTask(async (signal) => {
@@ -305,8 +409,9 @@ export class SummaryView extends ItemView {
 			const bvids = await resolveBatchBvids(input, signal);
 			if (bvids.length > 1) {
 				this.isBatchRun = true;
-				this.queueItems = bvids.map((bvid) => ({ bvid, status: 'pending' as const }));
-				this.queuePanel.render(this.queueItems);
+				// 批量进度由队列面板展示，步骤条让位
+				this.dom.stepper.setBatchMode(true);
+				this.queue.start(bvids);
 				await this.runBatch(bvids, signal);
 			} else {
 				const bvid = bvids[0] ?? input;
@@ -382,16 +487,16 @@ export class SummaryView extends ItemView {
 			bvids,
 			async (bvid, index) => {
 				try {
-					this.setQueueItem(bvid, { status: 'running' });
+					this.queue.set(bvid, { status: 'running' });
 					await this.runBatchItem(
 						bvid,
 						t('batchProgressTemplate', { current: index, total: bvids.length }),
 						signal,
 					);
-					this.setQueueItem(bvid, { status: 'done' });
+					this.queue.set(bvid, { status: 'done' });
 				} catch (error) {
 					if (error instanceof CancelledError) throw error;
-					this.setQueueItem(bvid, { status: 'failed', message: describeError(error) });
+					this.queue.set(bvid, { status: 'failed', message: describeError(error) });
 					throw error;
 				}
 			},
@@ -431,32 +536,39 @@ export class SummaryView extends ItemView {
 		this.chapters = chapters;
 		this.pages = resource.pages;
 		this.activePageCid = resource.cid;
-		this.setQueueItem(bvid, { title: resource.meta.title });
+		this.queue.set(bvid, { title: resource.meta.title });
 		this.renderMeta(resource.meta, subtitle, tracks, resource.pages, resource.cid);
 		await this.fetchDanmakuFor(resource.cid, notes, signal);
-		// 批量条目自动保存时不打开笔记，避免一次批量刷出大量标签页
-		await this.summarizeAndFinish(resource.meta, subtitle, notes, signal, { openNote: false });
+		// 批量条目自动保存时不打开笔记，避免一次批量刷出大量标签页；保存路径记入队列条目供点击打开
+		const outcome = await this.summarizeAndFinish(resource.meta, subtitle, notes, signal, { openNote: false });
+		if (outcome) {
+			this.queue.set(bvid, { notePath: outcome.path });
+		}
 	}
 
-	/** 更新批量队列单项状态并刷新面板 */
-	private setQueueItem(bvid: string, patch: Partial<QueueItem>): void {
-		const item = this.queueItems.find((candidate) => candidate.bvid === bvid);
-		if (!item) return;
-		Object.assign(item, patch);
-		this.queuePanel.render(this.queueItems);
+	/** 打开队列条目保存的笔记（文件可能已被移动/删除：给出提示） */
+	private async openSavedNote(path: string): Promise<void> {
+		const file = this.app.vault.getAbstractFileByPath(path);
+		if (file instanceof TFile) {
+			await this.app.workspace.getLeaf('tab').openFile(file);
+			return;
+		}
+		new Notice(t('noticeNoteMissing', { path }));
 	}
 
 	/** 重试批量中失败的一项（「应用到全部」策略同样生效） */
 	private async retryQueueItem(bvid: string): Promise<void> {
 		if (this.running) return;
 		await this.runTask(async (signal) => {
+			// 单条重试回归单视频流程，步骤条恢复展示
+			this.dom.stepper.setBatchMode(false);
 			try {
-				this.setQueueItem(bvid, { status: 'running' });
+				this.queue.set(bvid, { status: 'running' });
 				await this.runBatchItem(bvid, undefined, signal);
-				this.setQueueItem(bvid, { status: 'done' });
+				this.queue.set(bvid, { status: 'done' });
 				this.setStatus('success', t('statusDoneFull'));
 			} catch (error) {
-				this.setQueueItem(bvid, { status: 'failed', message: describeError(error) });
+				this.queue.set(bvid, { status: 'failed', message: describeError(error) });
 				throw error;
 			}
 		});
@@ -464,19 +576,23 @@ export class SummaryView extends ItemView {
 	}
 
 	/** 重试批量中全部失败项：共享取消控制器，单条再失败不中断其余重试 */
-	private async retryAllFailed(bvids: string[]): Promise<void> {
-		if (this.running || bvids.length === 0) return;
+	private async retryAllFailed(): Promise<void> {
+		if (this.running) return;
+		const bvids = this.queue.failedBvids();
+		if (bvids.length === 0) return;
 		await this.runTask(async (signal) => {
 			let ok = 0;
+			// 逐条重试按顺序进行，步骤条可如实反映当前条目的阶段
+			this.dom.stepper.setBatchMode(false);
 			for (const bvid of bvids) {
 				throwIfCancelled(signal);
 				try {
-					this.setQueueItem(bvid, { status: 'running' });
+					this.queue.set(bvid, { status: 'running' });
 					await this.runBatchItem(bvid, undefined, signal);
-					this.setQueueItem(bvid, { status: 'done' });
+					this.queue.set(bvid, { status: 'done' });
 					ok++;
 				} catch (error) {
-					this.setQueueItem(bvid, { status: 'failed', message: describeError(error) });
+					this.queue.set(bvid, { status: 'failed', message: describeError(error) });
 					if (error instanceof CancelledError) throw error;
 					// 单条再失败不中断其余重试；状态与原因已更新到队列面板
 				}
@@ -493,7 +609,12 @@ export class SummaryView extends ItemView {
 		if (!settings.includeDanmaku) return;
 		try {
 			this.setStatus('subtitle', t('statusDanmaku'));
-			this.danmakuText = await fetchDanmaku(cid, settings.bilibiliCookie, signal);
+			this.danmakuText = await fetchDanmaku(
+				cid,
+				settings.bilibiliCookie,
+				signal,
+				resolveDanmakuSampleLimit(settings.danmakuSampleLimit),
+			);
 		} catch (error) {
 			if (error instanceof CancelledError) throw error;
 			notes.push(t('danmakuFailedNote'));
@@ -507,7 +628,7 @@ export class SummaryView extends ItemView {
 		pages: VideoPage[],
 		activePageCid: number | null,
 	): void {
-		this.metaCard.render(meta, subtitle, tracks, pages, activePageCid);
+		this.metaCard.render(meta, subtitle, tracks, pages, activePageCid, { showCover: this.appliedShowCover });
 	}
 
 	/** 切换分P：重新获取该分P的字幕轨道与看点并重新总结 */
@@ -531,7 +652,7 @@ export class SummaryView extends ItemView {
 			this.chapters = chapters;
 			this.activePageCid = page.cid;
 			const subtitle = await fetchSubtitleContent(picked, signal);
-			this.renderMeta(meta, subtitle, tracks, this.pages, this.activePageCid);
+			this.renderMeta(meta, subtitle, this.tracks, this.pages, this.activePageCid);
 			await this.fetchDanmakuFor(page.cid, notes, signal);
 			await this.summarizeAndFinish(meta, subtitle, notes, signal);
 		});
@@ -552,7 +673,7 @@ export class SummaryView extends ItemView {
 	}
 
 	/**
-	 * 总结阶段共用流程：生成（流式可选）→ 时间戳链接化 → 预览 → 状态 →（自动）保存 → 历史。
+	 * 总结阶段共用流程：生成（流式可选）→ 时间戳链接化（可选）→ 预览 → 状态 →（自动）保存 → 历史。
 	 * options.openNote 为 false 时（批量条目）自动保存不打开笔记。
 	 * 并发批量（并发度 >1）中不使用流式预览：多个任务的增量会互相交错混入同一预览区。
 	 */
@@ -562,7 +683,7 @@ export class SummaryView extends ItemView {
 		notes: string[],
 		signal?: AbortSignal,
 		options?: { openNote?: boolean },
-	): Promise<void> {
+	): Promise<SaveOutcome | null> {
 		const settings = this.plugin.settings;
 		const useStreamPreview = settings.streamOutput && !(this.isBatchRun && this.effectiveConcurrency() > 1);
 		const outcome = await summarizeVideo(settings, meta, subtitle.text, {
@@ -598,28 +719,37 @@ export class SummaryView extends ItemView {
 		const result: SummaryResult = {
 			meta,
 			subtitle,
-			// 手动转写无视频链接时跳过时间戳链接化
-			summary: meta.url ? linkifyTimestamps(outcome.summary, meta.url, meta.duration) : outcome.summary,
+			// 「时间戳跳转链接」关闭，或手动转写无视频链接时跳过时间戳链接化
+			summary:
+				meta.url && settings.linkTimestamps
+					? linkifyTimestamps(outcome.summary, meta.url, meta.duration)
+					: outcome.summary,
 			notes,
 			usage: outcome.usage,
+			chunkCount: outcome.chunkCount,
 		};
 		this.lastResult = result;
+		this.lastSavedPath = null;
 		await this.renderPreview();
-		this.dom.saveButtonEl.disabled = false;
-		this.dom.ankiButtonEl.disabled = false;
 		this.setStatus('success', t('statusDoneFull'));
 
-		if (settings.autoSave) {
-			await this.save({ openNote: options?.openNote, result });
-		}
+		// 自动复制：失败只提示，不影响后续保存
+		if (settings.autoCopySummary) await this.writeSummaryToClipboard(result);
+
+		const saveOutcome = settings.autoSave
+			? await this.save({ openNote: options?.openNote, result })
+			: null;
 		// 批量路径在队列结束后统一刷新历史，避免每条完成都全库扫描
 		if (!this.isBatchRun) {
 			void this.refreshHistory();
 		}
+		return saveOutcome;
 	}
 
 	/** 统一处理 run/switchPage/switchTrack 的失败：取消视为中性状态，其余展示错误 */
 	private handleTaskError(error: unknown): void {
+		// 流式中途中止：移除闪烁光标，保留已生成的部分文本
+		this.dom.endStreaming();
 		if (error instanceof CancelledError) {
 			this.setStatus('cancelled');
 			return;
@@ -643,6 +773,7 @@ export class SummaryView extends ItemView {
 			if (this.existingSummaryPolicy !== null) return this.existingSummaryPolicy;
 			const answer = await askExistingSummary(this.app, latestPath, count, {
 				allowApplyAll: this.isBatchRun,
+				accent: this.plugin.settings.accentColor,
 			});
 			if (answer.applyAll) this.existingSummaryPolicy = answer.choice;
 			return answer.choice;
@@ -659,7 +790,8 @@ export class SummaryView extends ItemView {
 	private async save(options: { openNote?: boolean; result?: SummaryResult } = {}): Promise<SaveOutcome | null> {
 		const result = options.result ?? this.lastResult;
 		if (!result) return null;
-		this.dom.saveButtonEl.disabled = true;
+		this.saving = true;
+		this.syncResultTools();
 		try {
 			this.setStatus('save');
 			const settings = this.plugin.settings;
@@ -671,6 +803,7 @@ export class SummaryView extends ItemView {
 				new Notice(t('noticeSaveCancelled'));
 				return null;
 			}
+			this.lastSavedPath = outcome.path;
 			this.setStatus('success', t('statusSavedTemplate', { path: outcome.path }));
 			new Notice(t('noticeSavedTemplate', { path: outcome.path }));
 			// 伴生字幕文件：设置为「伴生字幕文件」时随保存写入；失败不影响总结保存本身
@@ -692,13 +825,43 @@ export class SummaryView extends ItemView {
 			this.setStatus('error');
 			return null;
 		} finally {
-			this.dom.saveButtonEl.disabled = false;
+			this.saving = false;
+			this.syncResultTools();
 		}
 	}
 
-	/** 从 vault 派生并渲染最近总结历史（跨会话可用；条目数由设置控制） */
+	/** 把总结（标题 + 正文）写入剪贴板；失败给出提示并返回 false */
+	private async writeSummaryToClipboard(result: SummaryResult): Promise<boolean> {
+		try {
+			await navigator.clipboard.writeText(composeSummaryMarkdown(result.meta.title, result.summary));
+			return true;
+		} catch {
+			new Notice(t('noticeCopyFail'));
+			return false;
+		}
+	}
+
+	/** 结果卡片「复制」按钮：复制总结 Markdown，成功给出提示 */
+	private async copySummary(): Promise<void> {
+		const result = this.lastResult;
+		if (!result || this.running || this.copying) return;
+		this.copying = true;
+		this.syncResultTools();
+		try {
+			if (await this.writeSummaryToClipboard(result)) new Notice(t('noticeCopied'));
+		} finally {
+			this.copying = false;
+			this.syncResultTools();
+		}
+	}
+
+	/** 从 vault 派生并渲染最近总结历史（跨会话可用；条目数与是否显示由设置控制） */
 	private async refreshHistory(): Promise<void> {
 		try {
+			if (!this.plugin.settings.showHistory) {
+				this.historyPanel.render([]);
+				return;
+			}
 			const limit = Math.max(1, Math.floor(this.plugin.settings.historyLimit || 8));
 			this.historyPanel.render(await getRecentSummaries(this.app, limit));
 		} catch {
@@ -722,9 +885,11 @@ export class SummaryView extends ItemView {
 	/** 将当前总结的关键概念导出为 Anki 可导入 CSV */
 	private async exportAnki(): Promise<void> {
 		if (!this.lastResult || this.running) return;
-		this.dom.ankiButtonEl.disabled = true;
+		this.exporting = true;
+		this.syncResultTools();
 		try {
-			const cards = parseAnkiCards(this.lastResult.summary);
+			const sections = resolveAnkiSections(this.plugin.settings.ankiCardSections);
+			const cards = parseAnkiCards(this.lastResult.summary, sections);
 			if (cards.length === 0) {
 				new Notice(t('noticeAnkiEmpty'));
 				return;
@@ -734,7 +899,8 @@ export class SummaryView extends ItemView {
 		} catch (error) {
 			new Notice(`${t('errAnkiPrefix')}${describeError(error)}`, 8000);
 		} finally {
-			this.dom.ankiButtonEl.disabled = !this.lastResult || this.running;
+			this.exporting = false;
+			this.syncResultTools();
 		}
 	}
 

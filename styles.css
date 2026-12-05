@@ -1,22 +1,23 @@
 /* ============================================================
    AI 总结视图 / 弹窗 — iOS 风格
-   强调色取自 iOS 系统色板（明暗主题各一套）；
+   强调色取自 iOS 系统色板（明暗主题各一套），可选跟随 Obsidian 主题强调色；
    表面与文字沿用 Obsidian 主题变量，保证与当前主题协调。
 
    目录（按文件顺序）：
-   01 设计令牌              02 视图骨架            03 页头
-   04 输入卡片/模式切换     05 状态胶囊            06 错误提示
-   07 视频元数据卡片        08 字幕轨道切换        09 结果预览卡片
-   10 设置页（模板/校验）   11 文件冲突弹窗        12 会话历史
-   13 模式切换与手动转写    14 窄屏/移动端适配     15 批量队列面板
-   16 动效
+   01 设计令牌与强调色      02 视图骨架（容器查询）  03 页头
+   04 输入卡片 / 分段控件   05 按钮与图标按钮        06 阶段步骤条
+   07 状态胶囊              08 错误提示              09 视频信息卡片
+   10 字幕轨道切换          11 结果卡片              12 快捷设置
+   13 面板头与进度条        14 批量队列面板          15 最近总结面板
+   16 设置页（模板/校验）   17 文件冲突弹窗          18 动效
    ============================================================ */
 
-/* ---------- 设计令牌 ---------- */
+/* ---------- 01 设计令牌与强调色 ---------- */
 
 .aisum-root,
 .aisum-conflict-buttons {
-	--aisum-accent: #007aff; /* iOS systemBlue */
+	--aisum-accent: #007aff; /* 默认 iOS systemBlue；由下方强调色 class 覆盖 */
+	--aisum-on-accent: #fff; /* 强调色实心底上的文字 / 图标颜色 */
 	--aisum-green: #34c759; /* iOS systemGreen */
 	--aisum-orange: #ff9500; /* iOS systemOrange */
 	--aisum-red: #ff3b30; /* iOS systemRed */
@@ -30,25 +31,79 @@
 
 body.theme-dark .aisum-root,
 body.theme-dark .aisum-conflict-buttons {
-	--aisum-accent: #0a84ff;
 	--aisum-green: #30d158;
 	--aisum-orange: #ff9f0a;
 	--aisum-red: #ff453a;
 }
 
-/* ---------- 视图骨架：iOS 分组列表（inset grouped）---------- */
-
-.aisum-root {
-	background: var(--background-secondary);
+/* 强调色：class 由总结页与询问弹窗按「强调色」设置写入；
+   仅提供与状态色（绿 / 橙 / 红）不冲突的色相 */
+.aisum-root.aisum-accent-auto,
+.aisum-conflict-buttons.aisum-accent-auto {
+	--aisum-accent: hsl(var(--accent-hsl, 215, 82%, 56%));
 }
 
+.aisum-root.aisum-accent-blue,
+.aisum-conflict-buttons.aisum-accent-blue {
+	--aisum-accent: #007aff;
+}
+
+.aisum-root.aisum-accent-indigo,
+.aisum-conflict-buttons.aisum-accent-indigo {
+	--aisum-accent: #5856d6;
+}
+
+.aisum-root.aisum-accent-purple,
+.aisum-conflict-buttons.aisum-accent-purple {
+	--aisum-accent: #af52de;
+}
+
+.aisum-root.aisum-accent-teal,
+.aisum-conflict-buttons.aisum-accent-teal {
+	--aisum-accent: #0b8a9e;
+}
+
+body.theme-dark .aisum-root.aisum-accent-blue,
+body.theme-dark .aisum-conflict-buttons.aisum-accent-blue {
+	--aisum-accent: #0a84ff;
+}
+
+body.theme-dark .aisum-root.aisum-accent-indigo,
+body.theme-dark .aisum-conflict-buttons.aisum-accent-indigo {
+	--aisum-accent: #5e5ce6;
+}
+
+body.theme-dark .aisum-root.aisum-accent-purple,
+body.theme-dark .aisum-conflict-buttons.aisum-accent-purple {
+	--aisum-accent: #bf5af2;
+}
+
+body.theme-dark .aisum-root.aisum-accent-teal,
+body.theme-dark .aisum-conflict-buttons.aisum-accent-teal {
+	--aisum-accent: #1fb6c9;
+}
+
+/* ---------- 02 视图骨架：iOS 分组列表（inset grouped）---------- */
+
+/* 画布比卡片略暗、卡片比主题底色略亮：明暗主题下都保持「凹陷画布 + 浮起卡片」的层次 */
+.aisum-root {
+	background: var(--background-secondary);
+	background: color-mix(in srgb, var(--background-primary) 94%, #000);
+}
+
+body.theme-dark .aisum-root {
+	background: color-mix(in srgb, var(--background-primary) 90%, #000);
+}
+
+/* wrap 是容器查询的参照：侧栏 / 分屏的宽度决定布局，而非窗口宽度 */
 .aisum-wrap {
+	container-type: inline-size;
 	display: flex;
 	flex-direction: column;
 	gap: 12px;
 	margin: 0 auto;
 	max-width: 780px;
-	padding-bottom: 32px;
+	padding: 12px 16px 32px;
 }
 
 .aisum-card {
@@ -61,7 +116,11 @@ body.theme-dark .aisum-conflict-buttons {
 	padding: 16px;
 }
 
-/* ---------- 页头 ---------- */
+body.theme-dark .aisum-card {
+	background: color-mix(in srgb, var(--background-primary) 96.5%, #fff);
+}
+
+/* ---------- 03 页头 ---------- */
 
 .aisum-hero {
 	align-items: center;
@@ -73,10 +132,15 @@ body.theme-dark .aisum-conflict-buttons {
 
 .aisum-hero-icon {
 	align-items: center;
-	background: linear-gradient(135deg, var(--aisum-accent), #5e5ce6);
+	background: linear-gradient(
+		135deg,
+		color-mix(in srgb, var(--aisum-accent) 70%, #fff),
+		var(--aisum-accent) 55%,
+		var(--aisum-accent-strong)
+	);
 	border-radius: 12px;
-	box-shadow: 0 4px 14px rgb(10 132 255 / 35%);
-	color: #fff;
+	box-shadow: 0 4px 14px color-mix(in srgb, var(--aisum-accent) 35%, transparent);
+	color: var(--aisum-on-accent);
 	display: grid;
 	flex: 0 0 auto;
 	height: 44px;
@@ -109,19 +173,67 @@ body.theme-dark .aisum-conflict-buttons {
 	margin: 2px 0 0;
 }
 
-/* ---------- 输入卡片 ---------- */
+/* ---------- 04 输入卡片 / 分段控件 ---------- */
+
+.aisum-card-input {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+/* iOS 分段控件（填充式）：轨道为半透明灰，选中段加深并以强调色高亮文字 */
+.aisum-segmented {
+	background: color-mix(in srgb, var(--text-muted) 14%, transparent);
+	border-radius: 10px;
+	display: flex;
+	padding: 3px;
+}
+
+.aisum-segment {
+	background: none;
+	border: none;
+	border-radius: 8px;
+	color: var(--text-muted);
+	cursor: pointer;
+	flex: 1;
+	font-size: 13px;
+	font-weight: 500;
+	min-height: 30px;
+	padding: 0 10px;
+	transition:
+		background-color 0.15s ease,
+		color 0.15s ease;
+}
+
+.aisum-segment:hover:not(:disabled) {
+	color: var(--text-normal);
+}
+
+.aisum-segment-active,
+.aisum-segment-active:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--text-muted) 24%, transparent);
+	color: var(--aisum-accent);
+	font-weight: 600;
+}
+
+.aisum-segment:disabled {
+	cursor: default;
+	opacity: 0.55;
+}
 
 .aisum-input-row {
 	display: flex;
+	gap: 10px;
 }
 
 .aisum-input {
 	background: var(--background-secondary);
 	border: 1px solid var(--background-modifier-border);
 	border-radius: var(--aisum-radius-control);
-	flex: 1;
+	flex: 1 1 auto;
 	font-size: 14px;
 	height: 40px;
+	min-width: 0;
 	padding: 0 14px;
 	transition:
 		border-color 0.15s ease,
@@ -139,11 +251,48 @@ body.theme-dark .aisum-conflict-buttons {
 	outline: none;
 }
 
-.aisum-button-row {
+.aisum-manual-fields {
 	display: flex;
+	flex-direction: column;
 	gap: 10px;
-	margin-top: 12px;
 }
+
+.aisum-manual-transcript,
+.aisum-manual-field {
+	background: var(--background-secondary);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--aisum-radius-control);
+	font-size: 14px;
+	padding: 10px 14px;
+	transition:
+		border-color 0.15s ease,
+		box-shadow 0.15s ease;
+	width: 100%;
+}
+
+.aisum-manual-transcript {
+	line-height: 1.6;
+	min-height: 140px;
+	resize: vertical;
+}
+
+.aisum-manual-field {
+	height: 40px;
+}
+
+.aisum-manual-transcript::placeholder,
+.aisum-manual-field::placeholder {
+	color: var(--text-faint);
+}
+
+.aisum-manual-transcript:focus,
+.aisum-manual-field:focus {
+	border-color: var(--aisum-accent);
+	box-shadow: 0 0 0 3px color-mix(in srgb, var(--aisum-accent) 22%, transparent);
+	outline: none;
+}
+
+/* ---------- 05 按钮与图标按钮 ---------- */
 
 /* iOS 胶囊按钮：主按钮实心强调色，次按钮浅色着色 */
 .aisum-root .aisum-btn {
@@ -171,7 +320,7 @@ body.theme-dark .aisum-conflict-buttons {
 .aisum-root .aisum-btn-primary,
 .aisum-root .aisum-btn-primary.mod-cta {
 	background: var(--aisum-accent);
-	color: #fff;
+	color: var(--aisum-on-accent);
 }
 
 .aisum-root .aisum-btn-primary:hover:not(:disabled),
@@ -205,41 +354,186 @@ body.theme-dark .aisum-conflict-buttons {
 	transform: none;
 }
 
-/* ---------- 状态胶囊 ---------- */
+/* 主按钮默认与输入框同行（不拉伸）；窄容器下独占一行 */
+.aisum-root .aisum-btn-run {
+	flex: 0 0 auto;
+	padding: 0 20px;
+	white-space: nowrap;
+}
+
+.aisum-icon-btn {
+	align-items: center;
+	background: color-mix(in srgb, var(--text-muted) 12%, transparent);
+	border: none;
+	border-radius: 10px;
+	color: var(--text-muted);
+	cursor: pointer;
+	display: inline-flex;
+	flex: 0 0 auto;
+	height: 36px;
+	justify-content: center;
+	margin-left: auto;
+	padding: 0;
+	transition:
+		background-color 0.15s ease,
+		color 0.15s ease;
+	width: 36px;
+}
+
+.aisum-icon-btn svg {
+	height: 18px;
+	width: 18px;
+}
+
+.aisum-icon-btn:hover,
+.aisum-icon-btn-active {
+	background: var(--aisum-accent-tint);
+	color: var(--aisum-accent);
+}
+
+/* ---------- 06 阶段步骤条 ---------- */
+
+.aisum-stepper {
+	align-items: center;
+	animation: aisum-rise 0.3s ease-out both;
+	background: var(--background-primary);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 12px;
+	display: flex;
+	gap: 6px;
+	list-style: none;
+	margin: 0;
+	padding: 10px 14px;
+}
+
+.aisum-step {
+	align-items: center;
+	display: flex;
+	flex: 1 1 auto;
+	gap: 6px;
+	min-width: 0;
+}
+
+.aisum-step:last-child {
+	flex: 0 0 auto;
+}
+
+/* 连接线：每个步骤（最后一个除外）向右延伸，占满剩余空间 */
+.aisum-step:not(:last-child)::after {
+	background: var(--background-modifier-border);
+	border-radius: 1px;
+	content: '';
+	flex: 1 1 12px;
+	height: 2px;
+	margin: 0 2px 0 4px;
+	min-width: 10px;
+}
+
+.aisum-step.aisum-step-done:not(:last-child)::after {
+	background: color-mix(in srgb, var(--aisum-accent) 55%, transparent);
+}
+
+.aisum-step-marker {
+	align-items: center;
+	background: var(--background-modifier-border);
+	border-radius: 50%;
+	color: var(--aisum-on-accent);
+	display: inline-flex;
+	flex: 0 0 auto;
+	height: 16px;
+	justify-content: center;
+	width: 16px;
+}
+
+.aisum-step-marker svg {
+	height: 11px;
+	stroke-width: 3.5;
+	width: 11px;
+}
+
+.aisum-step-label {
+	color: var(--text-muted);
+	font-size: 12px;
+	white-space: nowrap;
+}
+
+.aisum-step-active .aisum-step-marker {
+	animation: aisum-pulse 1.1s ease-in-out infinite;
+	background: var(--aisum-accent);
+}
+
+.aisum-step-active .aisum-step-label {
+	color: var(--aisum-accent);
+	font-weight: 600;
+}
+
+.aisum-step-done .aisum-step-marker {
+	background: var(--aisum-accent);
+}
+
+.aisum-step-done .aisum-step-label {
+	color: var(--text-normal);
+}
+
+/* 本轮跳过的步骤（如手动转写直达「总结」）：虚线空心圆，不冒充已完成 */
+.aisum-step-skipped .aisum-step-marker {
+	background: transparent;
+	border: 1.5px dashed var(--background-modifier-border-strong, var(--background-modifier-border));
+}
+
+.aisum-step-skipped .aisum-step-label {
+	color: var(--text-faint);
+}
+
+.aisum-step-error .aisum-step-marker {
+	background: var(--aisum-red);
+}
+
+.aisum-step-error .aisum-step-label {
+	color: var(--aisum-red);
+	font-weight: 600;
+}
+
+.aisum-step-cancelled .aisum-step-marker {
+	background: var(--text-faint);
+}
+
+.aisum-step-cancelled .aisum-step-label {
+	color: var(--text-muted);
+	font-weight: 600;
+}
+
+/* ---------- 07 状态胶囊 ---------- */
 
 .aisum-status {
 	align-items: center;
 	align-self: flex-start;
-	background: var(--background-primary);
 	border-radius: 999px;
 	display: inline-flex;
 	font-size: 13px;
 	gap: 8px;
-	padding: 6px 14px;
+	padding: 6px 14px 6px 12px;
 	word-break: break-all;
 }
 
-.aisum-status-dot {
-	border-radius: 50%;
-	flex: 0 0 auto;
-	height: 8px;
-	width: 8px;
-}
-
+/* 待输入时不展示胶囊（主按钮本身已说明可以开始） */
 .aisum-status-idle {
-	color: var(--text-muted);
+	display: none;
 }
 
-.aisum-status-idle .aisum-status-dot {
-	background: var(--text-faint);
+.aisum-status-dot {
+	align-items: center;
+	display: inline-flex;
+	flex: 0 0 auto;
+	height: 14px;
+	justify-content: center;
+	width: 14px;
 }
 
-.aisum-status-parse,
-.aisum-status-metadata,
-.aisum-status-subtitle,
-.aisum-status-summarize,
-.aisum-status-save {
-	color: var(--aisum-orange);
+.aisum-status-dot svg {
+	height: 14px;
+	stroke-width: 3;
+	width: 14px;
 }
 
 .aisum-status-parse,
@@ -248,6 +542,7 @@ body.theme-dark .aisum-conflict-buttons {
 .aisum-status-summarize,
 .aisum-status-save {
 	background: color-mix(in srgb, var(--aisum-orange) 10%, var(--background-primary));
+	color: var(--aisum-orange);
 }
 
 /* 进行中：iOS 风格活动指示器（旋转圆环） */
@@ -261,7 +556,6 @@ body.theme-dark .aisum-conflict-buttons {
 	border: 2px solid color-mix(in srgb, var(--aisum-orange) 30%, transparent);
 	border-top-color: var(--aisum-orange);
 	height: 12px;
-	margin: -2px;
 	width: 12px;
 }
 
@@ -271,18 +565,10 @@ body.theme-dark .aisum-conflict-buttons {
 	font-weight: 500;
 }
 
-.aisum-status-success .aisum-status-dot {
-	background: var(--aisum-green);
-}
-
 .aisum-status-error {
 	background: color-mix(in srgb, var(--aisum-red) 10%, var(--background-primary));
 	color: var(--aisum-red);
 	font-weight: 500;
-}
-
-.aisum-status-error .aisum-status-dot {
-	background: var(--aisum-red);
 }
 
 .aisum-status-cancelled {
@@ -290,56 +576,106 @@ body.theme-dark .aisum-conflict-buttons {
 	color: var(--text-muted);
 }
 
-.aisum-status-cancelled .aisum-status-dot {
-	background: var(--text-faint);
-}
-
-/* ---------- 错误提示 ---------- */
+/* ---------- 08 错误提示 ---------- */
 
 .aisum-error {
+	align-items: flex-start;
 	background: color-mix(in srgb, var(--aisum-red) 8%, var(--background-primary));
 	border: 1px solid color-mix(in srgb, var(--aisum-red) 25%, transparent);
 	border-radius: var(--aisum-radius-control);
 	color: var(--aisum-red);
+	display: flex;
 	font-size: 13px;
+	gap: 10px;
 	line-height: 1.5;
 	padding: 10px 14px;
+}
+
+.aisum-error-icon {
+	flex: 0 0 auto;
+	margin-top: 2px;
+}
+
+.aisum-error-icon svg {
+	height: 15px;
+	width: 15px;
+}
+
+.aisum-error-text {
+	min-width: 0;
 	white-space: pre-wrap;
 	word-break: break-all;
 }
 
-/* ---------- 视频元数据卡片 ---------- */
+/* ---------- 09 视频信息卡片 ---------- */
 
-.aisum-root .aisum-meta {
-	padding: 14px 16px 6px;
+.aisum-meta-head {
+	display: flex;
+	gap: 14px;
 }
 
-.aisum-root .aisum-meta h3 {
-	border-bottom: 1px solid var(--background-modifier-border);
+/* 封面宽度用 clamp 限幅（flex 简写内的数学函数不被部分 Chromium 接受，故写在 width 上） */
+.aisum-meta-cover {
+	aspect-ratio: 16 / 9;
+	background: var(--background-secondary);
+	border-radius: 10px;
+	flex: 0 0 auto;
+	object-fit: cover;
+	width: clamp(120px, 42%, 220px);
+}
+
+.aisum-meta-body {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.aisum-meta-title {
+	color: var(--text-normal);
+	display: block;
 	font-size: 15px;
 	font-weight: 600;
 	letter-spacing: -0.01em;
-	margin: 0 0 2px;
-	padding-bottom: 10px;
+	line-height: 1.4;
+	margin: 0;
+	text-decoration: none;
+	word-break: break-all;
+}
+
+a.aisum-meta-title {
+	background-image: none;
+}
+
+a.aisum-meta-title:hover {
+	color: var(--aisum-accent);
+}
+
+/* 概要行：作者 · 时长 · 发布 */
+.aisum-meta-overview {
+	color: var(--text-muted);
+	font-size: 13px;
+	line-height: 1.5;
+	margin-top: 4px;
 	word-break: break-all;
 }
 
 .aisum-meta-grid {
 	display: flex;
 	flex-direction: column;
+	margin-top: 8px;
 }
 
 .aisum-meta-row {
 	align-items: baseline;
+	border-bottom: 1px solid var(--background-modifier-border);
 	display: flex;
 	font-size: 13px;
 	gap: 12px;
 	line-height: 1.6;
-	padding: 8px 0;
+	padding: 6px 0;
 }
 
-.aisum-meta-row:not(:last-child) {
-	border-bottom: 1px solid var(--background-modifier-border);
+.aisum-meta-row:last-child {
+	border-bottom: none;
 }
 
 .aisum-meta-label {
@@ -350,11 +686,14 @@ body.theme-dark .aisum-conflict-buttons {
 .aisum-meta-value {
 	color: var(--text-normal);
 	flex: 1;
+	min-width: 0;
+	overflow: hidden;
 	text-align: right;
-	word-break: break-all;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
-/* ---------- 字幕轨道切换 ---------- */
+/* ---------- 10 字幕轨道切换 ---------- */
 
 .aisum-track-row {
 	align-items: center;
@@ -362,8 +701,8 @@ body.theme-dark .aisum-conflict-buttons {
 	display: flex;
 	flex-wrap: wrap;
 	gap: 6px;
-	margin-top: 4px;
-	padding-top: 10px;
+	margin-top: 12px;
+	padding-top: 12px;
 }
 
 .aisum-track-label {
@@ -379,6 +718,7 @@ body.theme-dark .aisum-conflict-buttons {
 	color: var(--text-muted);
 	cursor: pointer;
 	font-size: 12px;
+	max-width: 100%;
 	min-height: 26px;
 	padding: 0 12px;
 	transition:
@@ -395,20 +735,110 @@ body.theme-dark .aisum-conflict-buttons {
 	transform: scale(0.96);
 }
 
-.aisum-track-chip-active {
+.aisum-track-chip-active,
+.aisum-track-chip-active:hover {
 	background: color-mix(in srgb, var(--aisum-accent) 14%, transparent);
 	border-color: transparent;
 	color: var(--aisum-accent);
 	font-weight: 600;
 }
 
-/* ---------- 结果预览卡片 ---------- */
+/* ---------- 11 结果卡片 ---------- */
 
-.aisum-preview-label {
+/* 卡片自身不带内边距：标题行 / 正文 / 页脚各自留白并用分隔线区分 */
+.aisum-root .aisum-result {
+	animation: aisum-rise 0.3s ease-out both;
+	overflow: hidden;
+	padding: 0;
+}
+
+.aisum-result-head {
+	align-items: center;
+	border-bottom: 1px solid var(--background-modifier-border);
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px 12px;
+	justify-content: space-between;
+	padding: 12px 16px;
+}
+
+.aisum-result-heading {
+	min-width: 0;
+}
+
+.aisum-result-title {
+	font-size: 15px;
+	font-weight: 600;
+	letter-spacing: -0.01em;
+	margin: 0;
+}
+
+.aisum-result-sub {
 	color: var(--text-faint);
 	font-size: 12px;
+	margin-top: 2px;
+}
+
+.aisum-result-tools {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	justify-content: flex-end;
+}
+
+/* 工具按钮：图标 + 文字的胶囊；窄容器下仅保留图标 */
+.aisum-tool {
+	align-items: center;
+	background: color-mix(in srgb, var(--text-muted) 12%, transparent);
+	border: none;
+	border-radius: 999px;
+	color: var(--text-normal);
+	cursor: pointer;
+	display: inline-flex;
+	font-size: 12px;
 	font-weight: 600;
-	margin: 4px 4px -2px;
+	gap: 5px;
+	min-height: 30px;
+	padding: 0 11px;
+	transition:
+		background-color 0.15s ease,
+		color 0.15s ease,
+		transform 0.1s ease;
+}
+
+.aisum-tool:hover:not(:disabled) {
+	background: var(--aisum-accent-tint);
+	color: var(--aisum-accent);
+}
+
+.aisum-tool:active:not(:disabled) {
+	transform: scale(0.97);
+}
+
+.aisum-tool:disabled {
+	cursor: default;
+	opacity: 0.45;
+	transform: none;
+}
+
+.aisum-tool-icon {
+	display: inline-flex;
+}
+
+.aisum-tool-icon svg {
+	height: 14px;
+	width: 14px;
+}
+
+/* 保存是结果区的主要动作：用强调色浅底突出 */
+.aisum-tool-accent {
+	background: var(--aisum-accent-tint);
+	color: var(--aisum-accent);
+}
+
+.aisum-tool-accent:hover:not(:disabled) {
+	background: var(--aisum-accent-tint-hover);
+	color: var(--aisum-accent);
 }
 
 .aisum-root .aisum-preview {
@@ -428,14 +858,339 @@ body.theme-dark .aisum-conflict-buttons {
 	border-radius: 3px;
 }
 
-/* ---------- 设置页提示词模板输入框 ---------- */
+/* 预览区的标题层级压低一级，避免在卡片里显得过大 */
+.aisum-root .aisum-preview > :first-child {
+	margin-top: 0;
+}
+
+.aisum-root .aisum-preview h1 {
+	font-size: 1.35em;
+}
+
+.aisum-root .aisum-preview h2 {
+	font-size: 1.15em;
+}
+
+.aisum-root .aisum-preview h3 {
+	font-size: 1.05em;
+}
+
+/* 流式输出中：纯文本逐段追加，行尾带闪烁光标 */
+.aisum-preview.aisum-streaming {
+	color: var(--text-normal);
+	font-size: 14px;
+	line-height: 1.7;
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+.aisum-streaming::after {
+	animation: aisum-blink 1s step-end infinite;
+	background: var(--aisum-accent);
+	border-radius: 1px;
+	content: '';
+	display: inline-block;
+	height: 1em;
+	margin-left: 3px;
+	vertical-align: -2px;
+	width: 2px;
+}
+
+.aisum-result-foot {
+	border-top: 1px solid var(--background-modifier-border);
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 12px 16px;
+}
+
+.aisum-result-note {
+	color: var(--text-muted);
+	font-size: 13px;
+	line-height: 1.5;
+}
+
+.aisum-result-note::before {
+	color: var(--text-faint);
+	content: 'ⓘ ';
+}
+
+.aisum-result-stats {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+
+.aisum-stat {
+	background: color-mix(in srgb, var(--text-muted) 10%, transparent);
+	border-radius: 6px;
+	color: var(--text-muted);
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+	padding: 2px 8px;
+}
+
+/* ---------- 12 快捷设置 ---------- */
+
+.aisum-quick-settings {
+	animation: aisum-rise 0.25s ease-out both;
+}
+
+.aisum-quick-settings .setting-item {
+	border: none;
+	padding: 6px 0;
+}
+
+.aisum-quick-settings .setting-item-name {
+	color: var(--text-normal);
+}
+
+.aisum-quick-settings-footer {
+	display: flex;
+	justify-content: flex-end;
+	margin-top: 10px;
+}
+
+.aisum-quick-settings-footer .aisum-btn {
+	flex: 0 0 auto;
+	font-size: 13px;
+	min-height: 34px;
+	padding: 0 16px;
+}
+
+/* ---------- 13 面板头与进度条 ---------- */
+
+.aisum-panel-head {
+	align-items: baseline;
+	display: flex;
+	gap: 8px;
+	justify-content: space-between;
+	margin-bottom: 10px;
+}
+
+.aisum-panel-head h3 {
+	font-size: 13px;
+	font-weight: 600;
+	margin: 0;
+}
+
+.aisum-panel-title {
+	font-size: 13px;
+	font-weight: 600;
+	margin: 0 0 4px;
+}
+
+.aisum-panel-meta {
+	color: var(--text-faint);
+	font-size: 12px;
+}
+
+.aisum-progress {
+	background: color-mix(in srgb, var(--text-muted) 14%, transparent);
+	border-radius: 999px;
+	height: 6px;
+	overflow: hidden;
+}
+
+.aisum-progress-fill {
+	background: var(--aisum-accent);
+	border-radius: 999px;
+	display: block;
+	height: 100%;
+	transition: width 0.25s ease;
+}
+
+/* ---------- 14 批量队列面板 ---------- */
+
+.aisum-root .aisum-queue {
+	padding: 14px 16px 8px;
+}
+
+.aisum-progress + .aisum-queue-list {
+	margin-top: 10px;
+}
+
+.aisum-queue-list {
+	display: flex;
+	flex-direction: column;
+}
+
+.aisum-queue-item {
+	align-items: center;
+	border-bottom: 1px solid var(--background-modifier-border);
+	display: flex;
+	gap: 8px;
+	padding: 7px 0;
+}
+
+.aisum-queue-item:last-child {
+	border-bottom: none;
+}
+
+/* 行首状态圆点：完成 ✓ / 失败 ✕ / 进行中旋转 / 待处理空心 */
+.aisum-queue-marker {
+	align-items: center;
+	color: var(--aisum-on-accent);
+	display: inline-flex;
+	flex: 0 0 auto;
+	height: 16px;
+	justify-content: center;
+	width: 16px;
+}
+
+.aisum-queue-marker svg {
+	height: 11px;
+	stroke-width: 3.5;
+	width: 11px;
+}
+
+.aisum-queue-marker-done {
+	background: var(--aisum-green);
+	border-radius: 50%;
+}
+
+.aisum-queue-marker-failed {
+	background: var(--aisum-red);
+	border-radius: 50%;
+}
+
+.aisum-queue-marker-running {
+	animation: aisum-spin 0.8s linear infinite;
+	border: 2px solid color-mix(in srgb, var(--aisum-orange) 30%, transparent);
+	border-radius: 50%;
+	border-top-color: var(--aisum-orange);
+	height: 12px;
+	width: 12px;
+}
+
+.aisum-queue-marker-pending {
+	background: transparent;
+	border: 1.5px solid var(--background-modifier-border);
+	border-radius: 50%;
+}
+
+.aisum-queue-item-title {
+	color: var(--text-normal);
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.aisum-queue-item-status {
+	color: var(--text-faint);
+	flex: 0 0 auto;
+	font-size: 12px;
+}
+
+.aisum-queue-item-running {
+	color: var(--aisum-orange);
+}
+
+.aisum-queue-item-done {
+	color: var(--aisum-green);
+}
+
+.aisum-queue-item-failed {
+	color: var(--aisum-red);
+}
+
+/* 可点击的状态（重试 / 打开笔记）：无边框按钮，悬停下划线 */
+.aisum-queue-item-retry,
+.aisum-queue-item-open {
+	background: none;
+	border: none;
+	cursor: pointer;
+	font-size: 12px;
+	padding: 0;
+}
+
+.aisum-queue-item-retry {
+	text-decoration: underline;
+}
+
+.aisum-queue-item-open:hover {
+	text-decoration: underline;
+}
+
+.aisum-queue-retry-all {
+	margin-top: 8px;
+}
+
+/* ---------- 15 最近总结面板 ---------- */
+
+.aisum-root .aisum-history {
+	padding: 14px 16px 6px;
+}
+
+.aisum-history-item {
+	align-items: center;
+	background: none;
+	border: none;
+	border-bottom: 1px solid var(--background-modifier-border);
+	color: var(--text-normal);
+	cursor: pointer;
+	display: flex;
+	gap: 10px;
+	padding: 9px 0;
+	text-align: left;
+	width: 100%;
+}
+
+.aisum-history-item:last-child {
+	border-bottom: none;
+}
+
+.aisum-history-item-text {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	min-width: 0;
+}
+
+.aisum-history-item-title {
+	color: var(--text-normal);
+	word-break: break-all;
+}
+
+.aisum-history-item-hint {
+	color: var(--text-faint);
+	font-size: 12px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.aisum-history-item-date {
+	color: var(--text-faint);
+	flex: 0 0 auto;
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+}
+
+.aisum-history-item:hover .aisum-history-item-title {
+	color: var(--aisum-accent);
+}
+
+/* ---------- 16 设置页（模板 / 校验 / 代码框） ---------- */
 
 .aisum-setting-textarea {
 	min-height: 220px;
 	width: 100%;
 }
 
-/* ---------- 设置页输入校验 ---------- */
+.aisum-setting-textarea-sm {
+	min-height: 96px;
+	width: 100%;
+}
+
+.aisum-setting-code {
+	font-family: var(--font-monospace);
+	font-size: var(--font-ui-small);
+	min-height: 96px;
+	width: 100%;
+}
 
 .aisum-input-invalid {
 	border-color: var(--text-error) !important;
@@ -449,7 +1204,7 @@ body.theme-dark .aisum-conflict-buttons {
 	word-break: break-all;
 }
 
-/* ---------- 文件冲突弹窗：iOS 弹窗按钮堆叠 ---------- */
+/* ---------- 17 文件冲突弹窗：iOS 弹窗按钮堆叠 ---------- */
 
 .aisum-conflict-path {
 	background: var(--background-secondary);
@@ -494,7 +1249,7 @@ body.theme-dark .aisum-conflict-buttons {
 
 .aisum-conflict-buttons .aisum-existing-update {
 	background: var(--aisum-accent);
-	color: #fff;
+	color: var(--aisum-on-accent);
 }
 
 .aisum-conflict-buttons .aisum-existing-update:hover {
@@ -516,207 +1271,96 @@ body.theme-dark .aisum-conflict-buttons {
 	font-weight: 500;
 }
 
-/* ---------- 会话历史 ---------- */
+/* ---------- 键盘焦点 ---------- */
 
-.aisum-history {
-	padding: 14px 16px 6px;
+.aisum-root .aisum-btn:focus-visible,
+.aisum-tool:focus-visible,
+.aisum-icon-btn:focus-visible,
+.aisum-segment:focus-visible,
+.aisum-track-chip:focus-visible,
+.aisum-history-item:focus-visible,
+.aisum-queue-item-retry:focus-visible,
+.aisum-queue-item-open:focus-visible {
+	outline: 2px solid var(--aisum-accent);
+	outline-offset: 2px;
 }
 
-.aisum-history h3 {
-	border-bottom: 1px solid var(--background-modifier-border);
-	font-size: 13px;
-	font-weight: 600;
-	margin: 0 0 4px;
-	padding-bottom: 10px;
-}
+/* ---------- 窄容器适配（侧栏 / 分屏，按容器宽度而非窗口宽度） ----------
+   查询容器为 .aisum-wrap：以下规则只作用于它的后代，容器自身不能用 @container 调整 */
 
-.aisum-history-item {
-	align-items: center;
-	background: none;
-	border: none;
-	border-bottom: 1px solid var(--background-modifier-border);
-	color: var(--text-normal);
-	cursor: pointer;
-	display: flex;
-	gap: 12px;
-	justify-content: space-between;
-	padding: 8px 0;
-	text-align: left;
-	width: 100%;
-}
-
-.aisum-history-item:last-child {
-	border-bottom: none;
-}
-
-.aisum-history-item:hover {
-	color: var(--aisum-accent);
-}
-
-.aisum-history-item-title {
-	flex: 1;
-	min-width: 0;
-	word-break: break-all;
-}
-
-.aisum-history-item-hint {
-	color: var(--text-faint);
-	flex: 0 1 auto;
-	font-size: 12px;
-	text-align: right;
-	word-break: break-all;
-}
-
-.aisum-history-item:hover .aisum-history-item-hint {
-	color: var(--aisum-accent);
-}
-
-/* ---------- 模式切换与手动转写 ---------- */
-
-.aisum-mode-row {
-	display: flex;
-	gap: 8px;
-	margin-bottom: 12px;
-}
-
-.aisum-manual-fields {
-	display: flex;
-	flex-direction: column;
-	gap: 10px;
-}
-
-.aisum-manual-transcript,
-.aisum-manual-field {
-	background: var(--background-secondary);
-	border: 1px solid var(--background-modifier-border);
-	border-radius: var(--aisum-radius-control);
-	font-size: 14px;
-	padding: 10px 14px;
-	transition:
-		border-color 0.15s ease,
-		box-shadow 0.15s ease;
-	width: 100%;
-}
-
-.aisum-manual-transcript {
-	line-height: 1.6;
-	min-height: 140px;
-	resize: vertical;
-}
-
-.aisum-manual-field {
-	height: 40px;
-}
-
-.aisum-manual-transcript::placeholder,
-.aisum-manual-field::placeholder {
-	color: var(--text-faint);
-}
-
-.aisum-manual-transcript:focus,
-.aisum-manual-field:focus {
-	border-color: var(--aisum-accent);
-	box-shadow: 0 0 0 3px color-mix(in srgb, var(--aisum-accent) 22%, transparent);
-	outline: none;
-}
-
-/* ---------- 窄屏 / 移动端适配 ---------- */
-
-@media (max-width: 500px) {
+@container (max-width: 520px) {
 	.aisum-hero {
-		padding-top: 0;
+		padding-top: 2px;
 	}
 
 	.aisum-hero-icon {
-		height: 36px;
-		width: 36px;
+		height: 38px;
+		width: 38px;
 	}
 
 	.aisum-hero-icon svg {
-		height: 18px;
-		width: 18px;
+		height: 19px;
+		width: 19px;
 	}
 
-	.aisum-button-row {
+	/* 输入框与主按钮上下堆叠，按钮独占一行 */
+	.aisum-input-row {
+		flex-wrap: wrap;
+	}
+
+	.aisum-root .aisum-btn-run {
+		flex: 1 1 100%;
+	}
+
+	/* 封面缩小为小缩略图，标题区保留足够宽度 */
+	.aisum-meta-cover {
+		width: 112px;
+	}
+
+	.aisum-root .aisum-preview {
+		max-height: 360px;
+	}
+}
+
+@container (max-width: 440px) {
+	/* 工具按钮仅保留图标（title / aria-label 仍提供完整名称） */
+	.aisum-tool {
+		padding: 0 9px;
+	}
+
+	.aisum-tool-label {
+		display: none;
+	}
+
+	.aisum-result-head {
+		align-items: flex-start;
+	}
+
+	.aisum-result-tools {
+		justify-content: flex-start;
+	}
+}
+
+@container (max-width: 360px) {
+	/* 步骤条仅显示进行中步骤的文案，其余以圆点表示 */
+	.aisum-step-label {
+		display: none;
+	}
+
+	.aisum-step-active .aisum-step-label {
+		display: inline;
+	}
+
+	.aisum-meta-head {
 		flex-direction: column;
 	}
 
-	.aisum-track-chip {
-		max-width: 100%;
-	}
-
-	.aisum-preview {
-		max-height: 320px;
+	.aisum-meta-cover {
+		width: 60%;
 	}
 }
 
-/* ---------- 批量队列面板 ---------- */
-
-.aisum-queue {
-	padding: 14px 16px 6px;
-}
-
-.aisum-queue h3 {
-	border-bottom: 1px solid var(--background-modifier-border);
-	font-size: 13px;
-	font-weight: 600;
-	margin: 0 0 4px;
-	padding-bottom: 10px;
-}
-
-.aisum-queue-list {
-	display: flex;
-	flex-direction: column;
-}
-
-.aisum-queue-item {
-	align-items: center;
-	border-bottom: 1px solid var(--background-modifier-border);
-	display: flex;
-	gap: 12px;
-	justify-content: space-between;
-	padding: 7px 0;
-}
-
-.aisum-queue-item:last-child {
-	border-bottom: none;
-}
-
-.aisum-queue-item-title {
-	color: var(--text-normal);
-	flex: 1;
-	min-width: 0;
-	word-break: break-all;
-}
-
-.aisum-queue-item-status {
-	color: var(--text-faint);
-	flex: 0 0 auto;
-	font-size: 12px;
-}
-
-.aisum-queue-item-running {
-	color: var(--aisum-orange);
-}
-
-.aisum-queue-item-done {
-	color: var(--aisum-green);
-}
-
-.aisum-queue-item-failed {
-	color: var(--aisum-red);
-}
-
-.aisum-queue-item-retry {
-	background: none;
-	border: none;
-	cursor: pointer;
-	font-size: 12px;
-	padding: 0;
-	text-decoration: underline;
-}
-
-/* ---------- 动效 ---------- */
+/* ---------- 18 动效 ---------- */
 
 @keyframes aisum-rise {
 	from {
@@ -736,15 +1380,28 @@ body.theme-dark .aisum-conflict-buttons {
 	}
 }
 
+/* 进行中步骤的圆点向外扩散的呼吸光环 */
+@keyframes aisum-pulse {
+	0%,
+	100% {
+		box-shadow: 0 0 0 0 color-mix(in srgb, var(--aisum-accent) 45%, transparent);
+	}
+
+	50% {
+		box-shadow: 0 0 0 5px transparent;
+	}
+}
+
+@keyframes aisum-blink {
+	50% {
+		opacity: 0;
+	}
+}
+
 @media (prefers-reduced-motion: reduce) {
 	.aisum-root *,
 	.aisum-conflict-buttons * {
 		animation: none !important;
 		transition: none !important;
 	}
-}
-
-/* 批量队列聚合重试按钮 */
-.aisum-queue-retry-all {
-	margin-top: 8px;
 }

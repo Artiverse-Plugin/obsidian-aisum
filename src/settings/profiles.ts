@@ -1,6 +1,7 @@
 import { Notice } from 'obsidian';
-import { t } from '../i18n';
+import { getLocale, t } from '../i18n';
 import type AiSummaryPlugin from '../main';
+import { DEFAULT_SETTINGS, DEFAULT_PROMPT_TEMPLATE_EN } from '../types';
 import type { PromptPreset, ProviderProfile } from '../types';
 
 /** 重渲染回调：1.13+ 声明式模式为 update()，旧版本为 display() */
@@ -18,7 +19,7 @@ export function applyToActiveProfile(plugin: AiSummaryPlugin, apply: (profile: P
 	if (profile) apply(profile);
 }
 
-/** 切换档案：把档案值镜像到顶层字段（含采样参数） */
+/** 切换档案：把档案值镜像到顶层字段（含采样参数与自定义请求参数） */
 export function switchProvider(plugin: AiSummaryPlugin, name: string, rerender: Rerender): void {
 	const profile = plugin.settings.providers.find((candidate) => candidate.name === name);
 	if (!profile) return;
@@ -30,6 +31,7 @@ export function switchProvider(plugin: AiSummaryPlugin, name: string, rerender: 
 	settings.temperature = profile.temperature;
 	settings.maxTokens = profile.maxTokens;
 	settings.timeoutSeconds = profile.timeoutSeconds;
+	settings.extraBody = profile.extraBody;
 	void plugin.saveSettings();
 	rerender();
 }
@@ -53,6 +55,7 @@ export function addProvider(plugin: AiSummaryPlugin, rerender: Rerender): void {
 				temperature: settings.temperature,
 				maxTokens: settings.maxTokens,
 				timeoutSeconds: settings.timeoutSeconds,
+				extraBody: settings.extraBody,
 			};
 	settings.providers.push(profile);
 	settings.activeProvider = name;
@@ -119,4 +122,15 @@ export function deletePromptPreset(plugin: AiSummaryPlugin, rerender: Rerender):
 	);
 	const first = settings.promptPresets[0];
 	if (first) switchPromptPreset(plugin, first.name, rerender);
+}
+
+/** 将激活预设恢复为内置默认模板（按当前界面语言选择内置模板），并同步顶层镜像 */
+export function restorePromptPresetDefault(plugin: AiSummaryPlugin, rerender: Rerender): void {
+	const builtin = getLocale() === 'en' ? DEFAULT_PROMPT_TEMPLATE_EN : DEFAULT_SETTINGS.promptTemplate;
+	applyToActivePromptPreset(plugin, (preset) => {
+		preset.template = builtin;
+	});
+	plugin.settings.promptTemplate = builtin;
+	void plugin.saveSettings();
+	rerender();
 }

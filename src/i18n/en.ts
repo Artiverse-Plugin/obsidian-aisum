@@ -24,7 +24,12 @@ export const en: Messages = {
 	btnCancelTask: 'Cancel',
 	btnSave: 'Save to vault',
 	btnEditTranscript: 'Edit transcript',
-	previewLabel: 'Result preview',
+	btnCopy: 'Copy',
+	btnOpenNote: 'Open note',
+	previewLabel: 'Result',
+	resultModelTemplate: 'Model {{model}}',
+	noticeCopied: 'Summary copied to the clipboard',
+	noticeCopyFail: 'Copy failed: the clipboard is not accessible',
 	statusIdle: 'Idle',
 	statusParse: 'Parsing input…',
 	statusMetadata: 'Fetching video metadata…',
@@ -38,9 +43,6 @@ export const en: Messages = {
 	statusDoneFull: 'Summary ready',
 	statusSavedTemplate: 'Summary ready, saved to {{path}}',
 	statusCancelledSave: 'Summary ready (save cancelled)',
-	metaAuthor: 'Author',
-	metaDuration: 'Duration',
-	metaPublish: 'Published',
 	metaBvid: 'BV id',
 	metaSubtitle: 'Subtitles',
 	metaLink: 'Link',
@@ -50,6 +52,24 @@ export const en: Messages = {
 	trackLabel: 'Tracks',
 	chipAiSuffix: '· AI',
 	chipCcSuffix: '· CC',
+
+	// Stage stepper
+	stepParse: 'Parse',
+	stepMetadata: 'Metadata',
+	stepSubtitle: 'Subtitles',
+	stepSummarize: 'Summarize',
+	stepSave: 'Save',
+
+	// Result footer stats
+	statTokensTemplate: 'Tokens {{total}} (input {{prompt}} / output {{completion}})',
+	statChunksTemplate: '{{count}} subtitle segments',
+	statLinesTemplate: '{{count}} subtitle lines',
+
+	// Quick settings (inside the summary view)
+	quickSettingsTitle: 'Quick settings',
+	btnOpenSettings: 'Open full settings',
+	noticeOpenSettingsFail:
+		'The settings page cannot be opened directly here; open Settings → Community plugins manually',
 	errEmptyInput: 'Enter a Bilibili video link or BV id',
 	errEmptyInputStatus: 'Enter a video link or BV id',
 	errConfigPrefix: 'Complete the AI API configuration: ',
@@ -74,6 +94,11 @@ export const en: Messages = {
 	settingsStreamOutputDesc:
 		'Show the summary as it is generated (requires a streaming-capable provider; falls back to a single response automatically)',
 
+	// Custom request body
+	settingsExtraBody: 'Custom request parameters',
+	settingsExtraBodyDesc:
+		'A JSON object sent with every request (provider-specific parameters such as thinking or top_p); cannot override model, messages, stream, stream_options or the sampling parameters; saved per profile',
+
 	// Danmaku
 	statusDanmaku: 'Fetching danmaku…',
 	danmakuSectionHeader:
@@ -91,15 +116,21 @@ export const en: Messages = {
 	noticeCookieInvalid: 'Cookie is invalid or not logged in',
 	noticeCookieEmpty: 'Fill in the Bilibili cookie above first',
 
-	// Session history
-	historyTitle: 'Session history',
+	// Session history → Recent summaries
+	historyTitle: 'Recent summaries',
+	historyCountTemplate: '{{count}} entries',
 
 	// Batch queue panel
 	queueTitle: 'Batch queue',
+	queueSummaryTemplate: '{{done}}/{{total}} done',
+	queueFailedCount: '{{count}} failed',
 	queuePending: 'Pending',
 	queueRunning: 'Running',
 	queueRetryHint: 'Click to retry',
 	queueRetryAll: 'Retry all failed ({{count}})',
+
+	// LLM extra instructions
+	extraInstructionsHeader: 'Additional requirements (satisfy these as well within the structure above):',
 
 	// Existing-summary modal (batch)
 	existingApplyAll: "Don't ask again for the rest of this batch",
@@ -157,6 +188,7 @@ export const en: Messages = {
 	transcriptAppendixLabel: 'Full transcript ({{count}} lines, click to expand)',
 	transcriptFileTitleSuffix: 'Transcript',
 	noticeTranscriptFail: 'Failed to save the transcript file: ',
+	noticeNoteMissing: 'Note missing or moved: {{path}}',
 	tagsHeading: 'Tags',
 	coverAlt: 'Cover',
 	errFolderOccupied: 'The output folder path is occupied by a file with the same name: {{path}}',
@@ -257,9 +289,14 @@ export const en: Messages = {
 	presetDelete: 'Delete preset',
 	presetNewName: 'Preset',
 	noticePresetLast: 'Keep at least one prompt preset',
+	presetRestoreDefault: 'Restore built-in default template',
 	settingsPrompt: 'Summary prompt template',
 	settingsPromptDesc:
 		'Supported placeholders: {{title}} video title, {{author}} author, {{language}} language, {{subtitle}} subtitle content, {{url}} video link, {{bvid}} BV id, {{duration}} duration, {{pubdate}} publish date',
+	settingsExtraInstructions: 'Additional instructions',
+	settingsExtraInstructionsDesc:
+		'Extra requirements appended after the prompt template (e.g. "keep it under 500 words", "compare in a table") without editing the template; empty = nothing appended',
+	settingsExtraInstructionsPlaceholder: 'e.g. Keep the summary under 500 words; present key comparisons as a table',
 	settingsSummaryLang: 'Summary language',
 	settingsSummaryLangDesc: 'Language for the generated summary',
 	settingsSubtitlePrefs: 'Subtitle language priority',
@@ -268,15 +305,24 @@ export const en: Messages = {
 	settingsDanmaku: 'Danmaku-assisted summary',
 	settingsDanmakuDesc:
 		'Fetch a sample of video danmaku and provide it to the model as supplementary material (experimental; danmaku is treated as viewer reactions only)',
+	settingsDanmakuLimit: 'Danmaku sample size',
+	settingsDanmakuLimitDesc:
+		'Maximum number of danmaku provided when danmaku-assisted summary is on (50-2000); more items cost more tokens',
 	settingsOutput: 'Output',
 	settingsOutputDir: 'Output folder',
 	settingsOutputDirDesc:
 		'Relative to the vault root; created if missing; supports date variables {{year}}/{{month}}/{{date}}; empty = vault root',
+	settingsFileNameTemplate: 'File name template',
+	settingsFileNameTemplateDesc:
+		'How note file names are built; supports {{bvid}}, {{title}}, {{author}}, {{year}}, {{month}}, {{date}} (save date) and {{pubdate}} (publish date). Manual transcripts have no BV id and always use the title',
 	settingsFrontmatter: 'Write frontmatter',
 	settingsFrontmatterDesc: 'Write video metadata (title, link, author…) at the top of the note',
 	settingsEmbedCover: 'Embed cover image',
 	settingsEmbedCoverDesc:
 		'Embed the video cover under the note title (remote image; loads online in reading view)',
+	settingsWriteNotes: 'Write generation notes',
+	settingsWriteNotesDesc:
+		'Write notes about chunking and token usage into the note body; when off, they are only shown in the summary view',
 	settingsAutoSave: 'Auto save',
 	settingsAutoSaveDesc:
 		'Save to the vault automatically when done; otherwise use "Save to vault"',
@@ -300,9 +346,37 @@ export const en: Messages = {
 	settingsChunkCharLimit: 'Segment char limit',
 	settingsChunkCharLimitDesc:
 		'Max characters per chunk when splitting long subtitles by line boundaries; raise it for larger-context models (1000-100000)',
+	settingsDistillConcurrency: 'Distill concurrency',
+	settingsDistillConcurrencyDesc:
+		'How many requests run at once when distilling long subtitles (1-5); lower it if your provider rate-limits often',
+	distillSequential: '1 (sequential)',
+	settingsLinkTimestamps: 'Timestamp jump links',
+	settingsLinkTimestampsDesc:
+		'Convert line-leading timestamps in the summary into clickable video jump links; off keeps plain-text timestamps',
+	settingsAutoCopy: 'Auto-copy summary',
+	settingsAutoCopyDesc:
+		'Copy the summary Markdown to the clipboard once generated, ready to paste into other apps',
 	settingsHistoryLimit: 'History entries',
 	settingsHistoryLimitDesc: 'Number of recent summaries shown in the history panel (1-50)',
+	settingsAnkiSections: 'Anki card sections',
+	settingsAnkiSectionsDesc:
+		'Heading keywords (comma-separated) to parse Q/A cards from when exporting to Anki; empty = "Key concepts"',
 	batchConcurrencySequential: '1 (sequential)',
+	settingsPage: 'Summary page',
+	settingsAccent: 'Accent color',
+	settingsAccentDesc:
+		'Theme color for buttons, progress and selected states on the summary page; "Follow theme" uses the accent color from Obsidian’s appearance settings',
+	accentAuto: 'Follow Obsidian theme',
+	accentBlue: 'Blue',
+	accentIndigo: 'Indigo',
+	accentPurple: 'Purple',
+	accentTeal: 'Teal',
+	settingsShowCover: 'Show video cover',
+	settingsShowCoverDesc:
+		'Show a cover thumbnail in the video info card on the summary page (remote image loaded from the Bilibili image CDN)',
+	settingsShowHistory: 'Show recent summaries panel',
+	settingsShowHistoryDesc:
+		'List recent summary notes at the bottom of the summary page; click to open or re-summarize. The number of entries is set under "History entries"',
 	settingsBilibili: 'Bilibili',
 	settingsCookie: 'Bilibili cookie (optional)',
 	settingsCookieDesc:
@@ -315,4 +389,7 @@ export const en: Messages = {
 	validationMaxTemplate: 'Must be at most {{max}}',
 	validationMinTemplate: 'Must be at least {{min}}',
 	validationUrl: 'Should start with http:// or https:// (usually ends with /v1)',
+	validationExtraBody: 'Enter a valid JSON object, e.g. {"thinking": {"type": "disabled"}}',
+	validationExtraBodyReserved: 'Cannot override plugin-managed fields: {{keys}}',
+	validationFileNameTemplate: 'The file name template cannot be empty',
 };

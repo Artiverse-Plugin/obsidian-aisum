@@ -6,6 +6,13 @@ export type ConflictStrategy = 'timestamp' | 'overwrite' | 'ask';
 /** 原始字幕保存方式：不保存 / 笔记末尾折叠附录 / 输出目录伴生 .md 文件 */
 export type TranscriptSaveMode = 'off' | 'appendix' | 'file';
 
+/** 总结页强调色：跟随 Obsidian 主题强调色，或固定为 iOS 系统色板中与状态色不冲突的色相 */
+export const ACCENT_COLORS = ['auto', 'blue', 'indigo', 'purple', 'teal'] as const;
+export type AccentColor = (typeof ACCENT_COLORS)[number];
+
+/** 默认文件名模板：与历史命名 {bvid}-{title} 一致 */
+export const DEFAULT_FILE_NAME_TEMPLATE = '{{bvid}}-{{title}}';
+
 /** Bilibili 视频看点（UP 主标注的章节时间轴），用于辅助「章节要点」对齐 */
 export interface VideoChapter {
 	/** 起始秒（可能带小数） */
@@ -121,6 +128,30 @@ export interface AiSummarySettings {
 	chunkCharLimit: number;
 	/** 总结页「最近总结」面板显示的条目数（1-50） */
 	historyLimit: number;
+	/** Anki 导出解析的章节关键词（逗号分隔）；留空使用「关键概念/Key concepts」 */
+	ankiCardSections: string;
+	/** 总结页强调色 */
+	accentColor: AccentColor;
+	/** 总结页视频信息卡片显示封面缩略图（远程图片） */
+	showCover: boolean;
+	/** 总结页显示「最近总结」面板 */
+	showHistory: boolean;
+	/** 附加指令：追加在提示词模板之后的补充要求，留空则不追加 */
+	extraInstructions: string;
+	/** 长字幕分段提炼的并发请求数（1-5）；容易被服务商限流时调低 */
+	distillConcurrency: number;
+	/** 弹幕辅助总结的采样条数上限（50-2000） */
+	danmakuSampleLimit: number;
+	/** 将总结中行首的时间戳转换为视频跳转链接 */
+	linkTimestamps: boolean;
+	/** 将生成说明（分段 / token 用量 / 弹幕失败等）写入笔记正文；关闭后仅在总结页展示 */
+	writeGenerationNotes: boolean;
+	/** 总结生成后自动复制总结 Markdown 到剪贴板 */
+	autoCopySummary: boolean;
+	/** 笔记文件名模板，占位符见 buildBaseName；手动转写没有 BV 号，固定用标题命名 */
+	fileNameTemplate: string;
+	/** 当前档案自定义请求参数（JSON 对象文本）的镜像 */
+	extraBody: string;
 }
 
 /** 一套 API 供应商配置（切换时镜像到顶层同名字段） */
@@ -133,6 +164,8 @@ export interface ProviderProfile {
 	temperature: number;
 	maxTokens: number;
 	timeoutSeconds: number;
+	/** 追加到每次请求体的服务商专有参数（JSON 对象文本）；v6 及更早档案缺省时由迁移回填为空 */
+	extraBody: string;
 }
 
 /** 一套提示词模板预设（切换时模板镜像到顶层 promptTemplate） */
@@ -214,6 +247,8 @@ export interface SummaryResult {
 	notes: string[];
 	/** 本次生成的 token 用量；写入 frontmatter `tokens_total` 供 Dataview 聚合，服务商未返回时缺省 */
 	usage?: TokenUsage | null;
+	/** 字幕切分的段数；未分段（或未经分段流水线）时缺省 */
+	chunkCount?: number;
 }
 
 export const DEFAULT_SETTINGS: AiSummarySettings = {
@@ -246,4 +281,16 @@ export const DEFAULT_SETTINGS: AiSummarySettings = {
 	// 中文约对应数千 token，适配常见 32k 上下文模型
 	chunkCharLimit: 6000,
 	historyLimit: 8,
+	ankiCardSections: '',
+	accentColor: 'blue',
+	showCover: true,
+	showHistory: true,
+	extraInstructions: '',
+	distillConcurrency: 3,
+	danmakuSampleLimit: 600,
+	linkTimestamps: true,
+	writeGenerationNotes: true,
+	autoCopySummary: false,
+	fileNameTemplate: DEFAULT_FILE_NAME_TEMPLATE,
+	extraBody: '',
 };

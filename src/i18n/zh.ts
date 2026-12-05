@@ -22,7 +22,12 @@ export const zh = {
 	btnCancelTask: '取消总结',
 	btnSave: '保存到 vault',
 	btnEditTranscript: '编辑字幕',
-	previewLabel: '生成结果预览',
+	btnCopy: '复制',
+	btnOpenNote: '打开笔记',
+	previewLabel: '生成结果',
+	resultModelTemplate: '模型 {{model}}',
+	noticeCopied: '总结已复制到剪贴板',
+	noticeCopyFail: '复制失败：无法访问剪贴板',
 	statusIdle: '待输入',
 	statusParse: '解析输入…',
 	statusMetadata: '获取视频元数据…',
@@ -36,9 +41,6 @@ export const zh = {
 	statusDoneFull: '总结完成',
 	statusSavedTemplate: '总结完成，已保存到 {{path}}',
 	statusCancelledSave: '总结完成（已取消保存）',
-	metaAuthor: '作者',
-	metaDuration: '时长',
-	metaPublish: '发布',
 	metaBvid: 'BV 号',
 	metaSubtitle: '字幕',
 	metaLink: '链接',
@@ -48,6 +50,23 @@ export const zh = {
 	trackLabel: '轨道',
 	chipAiSuffix: '· AI',
 	chipCcSuffix: '· CC',
+
+	// 阶段步骤条
+	stepParse: '解析',
+	stepMetadata: '元数据',
+	stepSubtitle: '字幕',
+	stepSummarize: '总结',
+	stepSave: '保存',
+
+	// 结果卡片页脚统计
+	statTokensTemplate: 'Tokens {{total}}（输入 {{prompt}} / 输出 {{completion}}）',
+	statChunksTemplate: '字幕分 {{count}} 段',
+	statLinesTemplate: '字幕 {{count}} 行',
+
+	// 快捷设置（总结页内）
+	quickSettingsTitle: '快捷设置',
+	btnOpenSettings: '打开完整设置',
+	noticeOpenSettingsFail: '当前环境无法直接打开设置页，请前往 设置 → 第三方插件 手动打开',
 	errEmptyInput: '请输入 Bilibili 视频链接或 BV 号',
 	errEmptyInputStatus: '请输入视频链接或 BV 号',
 	errConfigPrefix: '请先完成 AI API 配置：',
@@ -69,6 +88,11 @@ export const zh = {
 	settingsStreamOutput: '流式输出',
 	settingsStreamOutputDesc: '总结逐步显示生成内容（需服务商支持流式接口；不支持时自动回退为整体返回）',
 
+	// 自定义请求参数
+	settingsExtraBody: '自定义请求参数',
+	settingsExtraBodyDesc:
+		'JSON 对象，随每次请求一并发送给服务商（如 thinking、top_p 等服务商专有参数）；不能覆盖 model、messages、stream、stream_options 与采样参数；随当前档案保存',
+
 	// 弹幕
 	statusDanmaku: '获取弹幕…',
 	danmakuSectionHeader: '【以下是观众弹幕采样，仅作为观众反应的补充参考，不要当作视频内容或字幕】',
@@ -84,15 +108,17 @@ export const zh = {
 	noticeCookieInvalid: 'Cookie 无效或未登录',
 	noticeCookieEmpty: '请先在上方填写 Bilibili Cookie',
 
-	// 会话历史
-	historyTitle: '本次会话历史',
-
 	// 批量队列面板
 	queueTitle: '批量队列',
+	queueSummaryTemplate: '{{done}}/{{total}} 已完成',
+	queueFailedCount: '失败 {{count}}',
 	queuePending: '待处理',
 	queueRunning: '进行中',
 	queueRetryHint: '点击重试',
 	queueRetryAll: '重试全部失败项（{{count}}）',
+
+	// LLM 附加指令
+	extraInstructionsHeader: '附加要求（在上述结构中一并满足）：',
 
 	// 更新弹窗（批量）
 	existingApplyAll: '本批次内不再询问',
@@ -110,6 +136,10 @@ export const zh = {
 	noticeAnkiSaved: 'Anki 卡片已导出到 {{path}}（分隔符 Pipe，可在 Anki 导入）',
 	noticeAnkiEmpty: '未在总结中找到「关键概念」内容，无法生成卡片',
 	errAnkiPrefix: 'Anki 导出失败：',
+
+	// 最近总结面板
+	historyTitle: '最近总结',
+	historyCountTemplate: '共 {{count}} 条',
 
 	// 手动转写模式
 	modeVideo: '视频链接',
@@ -147,6 +177,7 @@ export const zh = {
 	transcriptAppendixLabel: '字幕全文（共 {{count}} 行，点击展开）',
 	transcriptFileTitleSuffix: '字幕',
 	noticeTranscriptFail: '字幕文件保存失败：',
+	noticeNoteMissing: '笔记不存在或已被移动：{{path}}',
 	tagsHeading: '标签',
 	coverAlt: '封面',
 	errFolderOccupied: '输出目录路径被同名文件占用：{{path}}',
@@ -241,22 +272,34 @@ export const zh = {
 	presetDelete: '删除预设',
 	presetNewName: '预设',
 	noticePresetLast: '至少保留一个提示词预设',
+	presetRestoreDefault: '恢复内置默认模板',
 	settingsPrompt: '总结提示词模板',
 	settingsPromptDesc:
 		'支持占位符：{{title}} 视频标题、{{author}} 作者、{{language}} 语言、{{subtitle}} 字幕内容、{{url}} 视频链接、{{bvid}} BV 号、{{duration}} 时长、{{pubdate}} 发布日期',
+	settingsExtraInstructions: '附加指令',
+	settingsExtraInstructionsDesc:
+		'追加在提示词模板之后的补充要求（如“控制在 500 字以内”“用表格对比”），无需改动模板；留空则不追加',
+	settingsExtraInstructionsPlaceholder: '例如：总结控制在 500 字以内；关键对比用表格呈现',
 	settingsSummaryLang: '总结语言',
 	settingsSummaryLangDesc: '生成总结使用的语言',
 	settingsSubtitlePrefs: '字幕语言优先级',
 	settingsSubtitlePrefsDesc: '逗号分隔的语言代码，按优先级匹配；留空则使用第一条可用字幕',
 	settingsDanmaku: '弹幕辅助总结',
 	settingsDanmakuDesc: '拉取视频弹幕采样后作为补充材料提供给模型（实验性；弹幕仅作观众反应参考，不当作视频内容）',
+	settingsDanmakuLimit: '弹幕采样条数',
+	settingsDanmakuLimitDesc: '弹幕辅助总结时提供的弹幕上限（50-2000）；条数越多，消耗的 token 越多',
 	settingsOutput: '输出',
 	settingsOutputDir: '输出目录',
 	settingsOutputDirDesc: '相对 vault 根目录，不存在时自动创建；支持日期变量 {{year}}/{{month}}/{{date}}；留空保存到根目录',
+	settingsFileNameTemplate: '文件名模板',
+	settingsFileNameTemplateDesc:
+		'笔记文件名的组成；支持 {{bvid}}、{{title}}、{{author}}、{{year}}、{{month}}、{{date}}（保存日期）、{{pubdate}}（发布日期）。手动转写没有 BV 号，固定用标题命名',
 	settingsFrontmatter: '写入 frontmatter',
 	settingsFrontmatterDesc: '在笔记开头写入视频元数据（标题、链接、作者等）',
 	settingsEmbedCover: '嵌入封面图',
 	settingsEmbedCoverDesc: '在笔记标题下方嵌入视频封面（远程图片，阅读视图需联网加载）',
+	settingsWriteNotes: '笔记写入生成说明',
+	settingsWriteNotesDesc: '将分段情况、token 用量等说明写入笔记正文；关闭后这些信息仅在总结页展示',
 	settingsAutoSave: '自动保存',
 	settingsAutoSaveDesc: '总结完成后自动保存到 vault；关闭后需手动点击“保存到 vault”',
 	settingsOpenAfterSave: '保存后打开笔记',
@@ -275,9 +318,30 @@ export const zh = {
 	settingsBatchConcurrencyDesc: '批量总结时同时处理的视频数；并发越高越快，但更易触发服务商限流',
 	settingsChunkCharLimit: '分段字符上限',
 	settingsChunkCharLimitDesc: '长字幕按行边界切分的单块字符上限；模型上下文更大时可调高（1000-100000）',
+	settingsDistillConcurrency: '分段提炼并发数',
+	settingsDistillConcurrencyDesc: '长字幕分段提炼时同时发起的请求数（1-5）；容易被服务商限流时调低',
+	distillSequential: '1（顺序处理）',
+	settingsLinkTimestamps: '时间戳跳转链接',
+	settingsLinkTimestampsDesc: '将总结中行首的时间戳转换为可点击的视频跳转链接；关闭则保留纯文本时间戳',
+	settingsAutoCopy: '自动复制总结',
+	settingsAutoCopyDesc: '总结生成后自动将总结 Markdown 复制到剪贴板，便于粘贴到其他应用',
 	settingsHistoryLimit: '历史记录条数',
 	settingsHistoryLimitDesc: '总结页「最近总结」面板显示的条目数（1-50）',
+	settingsAnkiSections: 'Anki 卡片章节',
+	settingsAnkiSectionsDesc: '导出 Anki 时解析问答卡的章节标题关键词（逗号分隔）；留空使用「关键概念 / Key concepts」',
 	batchConcurrencySequential: '1（顺序处理）',
+	settingsPage: '总结页面',
+	settingsAccent: '强调色',
+	settingsAccentDesc: '总结页按钮、进度与选中态使用的主题色；“跟随主题”使用 Obsidian 外观设置中的强调色',
+	accentAuto: '跟随 Obsidian 主题',
+	accentBlue: '蓝色',
+	accentIndigo: '靛蓝',
+	accentPurple: '紫色',
+	accentTeal: '青色',
+	settingsShowCover: '显示视频封面',
+	settingsShowCoverDesc: '总结页的视频信息卡片显示封面缩略图（远程图片，从 Bilibili 图片 CDN 加载）',
+	settingsShowHistory: '显示最近总结面板',
+	settingsShowHistoryDesc: '在总结页底部列出最近的总结笔记，点击可打开或重新总结；条目数见「历史记录条数」',
 	settingsBilibili: 'Bilibili',
 	settingsCookie: 'Bilibili cookie（可选）',
 	settingsCookieDesc:
@@ -290,6 +354,9 @@ export const zh = {
 	validationMaxTemplate: '不能大于 {{max}}',
 	validationMinTemplate: '不能小于 {{min}}',
 	validationUrl: '应以 http:// 或 https:// 开头（通常以 /v1 结尾）',
+	validationExtraBody: '请输入合法的 JSON 对象，例如 {"thinking": {"type": "disabled"}}',
+	validationExtraBodyReserved: '不能覆盖由插件管理的字段：{{keys}}',
+	validationFileNameTemplate: '文件名模板不能为空',
 };
 
 export type Messages = typeof zh;

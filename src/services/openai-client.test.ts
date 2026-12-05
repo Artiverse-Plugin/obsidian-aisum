@@ -9,11 +9,15 @@ import {
 	fetchModels,
 	getConfigError,
 	isReasoningModel,
+	parseExtraBody,
 	parseModelsResponse,
 	parseRetryAfterHeader,
 	streamChatCompletion,
+	toChatParams,
+	validateExtraBody,
 } from './openai-client';
 import type { ChatMessage, ChatParams } from './openai-client';
+import { DEFAULT_SETTINGS } from '../types';
 
 // 流式回退测试需要可控的 requestUrl：替换为可编程 mock（其余测试不触网）
 vi.mock('obsidian', () => ({ requestUrl: vi.fn() }));
@@ -169,6 +173,58 @@ describe('buildChatBody / isReasoningModel', () => {
 		expect(buildChatBody(base, messages, { stream: true, includeStreamOptions: true }).stream_options).toEqual({
 			include_usage: true,
 		});
+	});
+});
+
+describe('自定义请求参数', () => {
+	const base: ChatParams = {
+		baseUrl: 'https://api.example.com/v1',
+		apiKey: 'k',
+		model: 'gpt-4o-mini',
+		temperature: 0.3,
+		maxTokens: 4096,
+		timeoutSeconds: 5,
+	};
+	const messages: ChatMessage[] = [{ role: 'user', content: 'hi' }];
+	it('validateExtraBody：空白合法，非法 JSON / 非对象 / 含保留字段给出提示', () => {
+		expect(validateExtraBody('')).toBeNull();
+		expect(validateExtraBody('   ')).toBeNull();
+		expect(validateExtraBody('{"thinking":{"type":"disabled"}}')).toBeNull();
+		expect(validateExtraBody('{oops')).not.toBeNull();
+		expect(validateExtraBody('[1,2]')).not.toBeNull();
+		expect(validateExtraBody('{"stream":false}')).toContain('stream');
+		expect(validateExtraBody('{"model":"x","temperature":1}')).toContain('model');
+		expect(validateExtraBody('{"model":"x","temperature":1}')).toContain('temperature');
+	});
+	it('parseExtraBody：合法返回对象，空白或非法返回空对象', () => {
+		expect(parseExtraBody('{"thinking":{"type":"disabled"},"top_p":0.9}')).toEqual({
+			thinking: { type: 'disabled' },
+			top_p: 0.9,
+		});
+		expect(parseExtraBody('')).toEqual({});
+		expect(parseExtraBody(undefined)).toEqual({});
+		expect(parseExtraBody('{oops')).toEqual({});
+		expect(parseExtraBody('{"stream":true}')).toEqual({});
+	});
+	it('buildChatBody 合并自定义参数，且不改变客户端管理的字段', () => {
+		const body = buildChatBody(
+			{ ...base, extraBody: { thinking: { type: 'disabled' }, top_p: 0.9 } },
+			messages,
+		);
+		expect(body.thinking).toEqual({ type: 'disabled' });
+		expect(body.top_p).toBe(0.9);
+		expect(body.model).toBe('gpt-4o-mini');
+		expect(body.temperature).toBe(0.3);
+		expect(body.max_tokens).toBe(4096);
+	});
+	it('未配置自定义参数时请求体不变', () => {
+		expect(buildChatBody(base, messages)).toEqual(buildChatBody({ ...base, extraBody: {} }, messages));
+	});
+	it('toChatParams 从设置解析自定义参数；非法值降级为空对象', () => {
+		const settings = { ...DEFAULT_SETTINGS, extraBody: '{"top_k":1}' };
+		expect(toChatParams(settings).extraBody).toEqual({ top_k: 1 });
+		expect(toChatParams({ ...settings, extraBody: 'not json' }).extraBody).toEqual({});
+		expect(toChatParams({ ...settings, extraBody: '' }).extraBody).toEqual({});
 	});
 });
 

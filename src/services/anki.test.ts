@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildAnkiCsv, parseAnkiCards } from './anki';
+import { DEFAULT_ANKI_SECTIONS, buildAnkiCsv, parseAnkiCards, resolveAnkiSections } from './anki';
 
 describe('parseAnkiCards', () => {
 	it('解析中文「关键概念」章节的列表项', () => {
@@ -37,6 +37,27 @@ describe('parseAnkiCards', () => {
 		const cards = parseAnkiCards(lines.join('\n'));
 		expect(cards).toHaveLength(50);
 		expect(cards[0]).toEqual({ front: 't0', back: 'b0' });
+	});
+	it('自定义章节关键词解析（关键词中的正则元字符被转义）', () => {
+		const summary = [
+			'## 关键概念',
+			'- A：B',
+			'## 行动建议（带括号）',
+			'- 复盘：每天回顾当天内容',
+			'## 金句',
+		].join('\n');
+		const cards = parseAnkiCards(summary, ['行动建议（带括号）']);
+		expect(cards).toEqual([{ front: '复盘', back: '每天回顾当天内容' }]);
+	});
+});
+
+describe('resolveAnkiSections', () => {
+	it('解析逗号分隔关键词并去空白', () => {
+		expect(resolveAnkiSections(' 关键概念 , 行动建议 ')).toEqual(['关键概念', '行动建议']);
+	});
+	it('留空回退为默认章节', () => {
+		expect(resolveAnkiSections('  ')).toEqual([...DEFAULT_ANKI_SECTIONS]);
+		expect(resolveAnkiSections('')).toEqual([...DEFAULT_ANKI_SECTIONS]);
 	});
 });
 

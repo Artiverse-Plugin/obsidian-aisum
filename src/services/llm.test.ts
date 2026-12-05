@@ -1,7 +1,37 @@
 import { describe, expect, it } from 'vitest';
-import { addUsage, classifyChunkError, runChunkPool, splitTranscript } from './llm';
+import {
+	addUsage,
+	appendExtraInstructions,
+	classifyChunkError,
+	resolveDistillConcurrency,
+	runChunkPool,
+	splitTranscript,
+} from './llm';
 import { LlmError } from './openai-client';
 import { CancelledError } from '../utils/net';
+import { t } from '../i18n';
+import { DEFAULT_SETTINGS } from '../types';
+
+describe('resolveDistillConcurrency', () => {
+	it('合法设置（1-5）原样生效，非法值回退默认 3', () => {
+		expect(resolveDistillConcurrency({ ...DEFAULT_SETTINGS, distillConcurrency: 1 })).toBe(1);
+		expect(resolveDistillConcurrency({ ...DEFAULT_SETTINGS, distillConcurrency: 5 })).toBe(5);
+		expect(resolveDistillConcurrency({ ...DEFAULT_SETTINGS, distillConcurrency: 9 })).toBe(3);
+		expect(resolveDistillConcurrency({ ...DEFAULT_SETTINGS, distillConcurrency: 0 })).toBe(3);
+	});
+});
+
+describe('appendExtraInstructions', () => {
+	it('附加指令为空时提示词原样返回', () => {
+		expect(appendExtraInstructions('模板内容', '')).toBe('模板内容');
+		expect(appendExtraInstructions('模板内容', undefined)).toBe('模板内容');
+	});
+	it('有附加指令时在末尾追加附加要求段（指令首尾空白被修剪）', () => {
+		expect(appendExtraInstructions('模板内容', '  控制在 500 字以内  ')).toBe(
+			`模板内容\n\n${t('extraInstructionsHeader')}\n控制在 500 字以内`,
+		);
+	});
+});
 
 describe('splitTranscript', () => {
 	it('不超限的文本为单块', () => {

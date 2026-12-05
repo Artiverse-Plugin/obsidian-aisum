@@ -72,4 +72,63 @@ describe('migrateSettings', () => {
 		expect(settings.promptPresets).toHaveLength(1);
 		expect(settings.promptPresets[0]?.template).toBe('first');
 	});
+	it('新增设置项：非法取值回退默认，合法值保留', () => {
+		const fallback = migrateSettings(
+			{
+				distillConcurrency: 9,
+				danmakuSampleLimit: 1,
+				accentColor: 'neon',
+				fileNameTemplate: '   ',
+				extraInstructions: 42,
+			},
+			6,
+		);
+		expect(fallback.distillConcurrency).toBe(3);
+		expect(fallback.danmakuSampleLimit).toBe(600);
+		expect(fallback.accentColor).toBe('blue');
+		expect(fallback.fileNameTemplate).toBe('{{bvid}}-{{title}}');
+		expect(fallback.extraInstructions).toBe('');
+		expect(fallback.extraBody).toBe('');
+		const kept = migrateSettings(
+			{
+				distillConcurrency: 1,
+				danmakuSampleLimit: 2000,
+				accentColor: 'teal',
+				fileNameTemplate: '{{date}} {{title}}',
+				extraInstructions: '控制篇幅',
+				extraBody: '{"a":1}',
+				linkTimestamps: false,
+				showCover: false,
+				showHistory: false,
+				writeGenerationNotes: false,
+				autoCopySummary: true,
+			},
+			6,
+		);
+		expect(kept).toMatchObject({
+			distillConcurrency: 1,
+			danmakuSampleLimit: 2000,
+			accentColor: 'teal',
+			fileNameTemplate: '{{date}} {{title}}',
+			extraInstructions: '控制篇幅',
+			extraBody: '{"a":1}',
+			linkTimestamps: false,
+			showCover: false,
+			showHistory: false,
+			writeGenerationNotes: false,
+			autoCopySummary: true,
+		});
+	});
+	it('v6 及更早档案缺失的自定义请求参数回填为当时全局值', () => {
+		const legacy = migrateSettings(
+			{
+				extraBody: '{"thinking":{"type":"disabled"}}',
+				providers: [{ name: 'A', baseUrl: 'https://a', apiKey: 'k', model: 'm' }],
+			},
+			6,
+		);
+		expect(legacy.providers[0]?.extraBody).toBe('{"thinking":{"type":"disabled"}}');
+		// 全新安装：由顶层配置迁入的默认档案同样带上该字段
+		expect(migrateSettings({}, 1).providers[0]?.extraBody).toBe('');
+	});
 });

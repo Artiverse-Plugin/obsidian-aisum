@@ -1,4 +1,5 @@
 import { Setting } from 'obsidian';
+import type { AbstractTextComponent } from 'obsidian';
 import { t } from '../i18n';
 
 export function toNumberOrNull(value: string): number | null {
@@ -53,20 +54,32 @@ export interface ValidatedSettingOptions {
 	placeholder?: string;
 	value: string;
 	inputType?: 'text' | 'number';
+	/** 多行文本（附加指令、JSON 等较长内容）：渲染为 textarea */
+	multiline?: boolean;
+	/** textarea 的初始行数（仅 multiline 时生效） */
+	rows?: number;
+	/** 附加到输入框的 class（如等宽字体） */
+	inputClass?: string;
 	validate?: (value: string) => string | null;
 	onValid: (value: string) => Promise<void>;
 }
 
-/** 填充一个已创建的 Setting（声明式 render 回调与命令式 display 共用同一构建逻辑） */
+/** 单行与多行输入组件的公共形态：两者的赋值 / 占位 / 变更接口一致 */
+type TextField = AbstractTextComponent<HTMLInputElement> | AbstractTextComponent<HTMLTextAreaElement>;
+
+/** 填充一个已创建的 Setting：名称 + 说明 + （可选）带内联校验的输入框 */
 export function populateValidatedSetting(setting: Setting, options: ValidatedSettingOptions): Setting {
 	let feedback: ValidationFeedback | null = null;
 	setting.setName(options.name).setDesc(options.desc);
-	setting.addText((text) => {
-		if (options.inputType) text.inputEl.type = options.inputType;
-		text.setPlaceholder(options.placeholder ?? '').setValue(options.value);
-		text.onChange(async (value) => {
+	const populate = (component: TextField): void => {
+		// inputType 仅用于单行输入（textarea 的 type 为只读的固定值）
+		if (options.inputType) (component.inputEl as HTMLInputElement).type = options.inputType;
+		if (options.inputClass) component.inputEl.addClass(options.inputClass);
+		if (options.rows !== undefined) component.inputEl.setAttr('rows', options.rows);
+		component.setPlaceholder(options.placeholder ?? '').setValue(options.value);
+		component.onChange(async (value) => {
 			const problem = options.validate?.(value) ?? null;
-			text.inputEl.toggleClass('aisum-input-invalid', problem !== null);
+			component.inputEl.toggleClass('aisum-input-invalid', problem !== null);
 			if (problem) {
 				feedback ??= attachValidationError(setting);
 				feedback.show(problem);
@@ -75,6 +88,8 @@ export function populateValidatedSetting(setting: Setting, options: ValidatedSet
 			feedback?.clear();
 			await options.onValid(value);
 		});
-	});
+	};
+	if (options.multiline) setting.addTextArea(populate);
+	else setting.addText(populate);
 	return setting;
 }

@@ -18,6 +18,8 @@ export interface ChatParams {
 	temperature: number;
 	maxTokens: number;
 	timeoutSeconds: number;
+	/** 追加到请求体的服务商专有参数（解析时已剔除保留字段）；未配置时为空对象 */
+	extraBody?: Record<string, unknown>;
 }
 
 /** 一次调用的用量统计：类型定义自 types 导入（数据形状归 types.ts 所有），此处原样再导出保持既有引用路径 */
@@ -49,6 +51,43 @@ export class LlmError extends Error {
 const LLM_MAX_ATTEMPTS = 3;
 const LLM_RETRY_BASE_DELAY_MS = 1000;
 
+/**
+ * 自定义请求参数不允许覆盖的保留字段：model / messages / stream 由客户端管理（覆盖会破坏调用与流式回退），
+ * 采样参数有独立设置项。
+ */
+const RESERVED_BODY_KEYS = [
+	'model',
+	'messages',
+	'stream',
+	'stream_options',
+	'temperature',
+	'max_tokens',
+	'max_completion_tokens',
+];
+
+/**
+ * 校验自定义请求参数文本：空白视为未配置；返回首个问题描述（非法 JSON / 非对象 / 含保留字段），
+ * 合法时返回 null（导出供单元测试）。
+ */
+export function validateExtraBody(raw?: string): string | null {
+	const trimmed = raw?.trim() ?? '';
+	if (!trimmed) return null;
+	const json = asRecord(safeParseJson(trimmed));
+	if (!json) return t('validationExtraBody');
+	const reserved = RESERVED_BODY_KEYS.filter((key) => Object.prototype.hasOwnProperty.call(json, key));
+	return reserved.length > 0 ? t('validationExtraBodyReserved', { keys: reserved.join(', ') }) : null;
+}
+
+/**
+ * 解析自定义请求参数为可合并的对象：空白，或非法（设置页已拦截非法值落盘）时返回空对象，
+ * 保证请求体始终可发（导出供单元测试）。
+ */
+export function parseExtraBody(raw?: string): Record<string, unknown> {
+	const trimmed = raw?.trim() ?? '';
+	if (!trimmed || validateExtraBody(trimmed) !== null) return {};
+	return { ...(asRecord(safeParseJson(trimmed)) as Record<string, unknown>) };
+}
+
 export function toChatParams(settings: AiSummarySettings): ChatParams {
 	return {
 		baseUrl: settings.apiBaseUrl,
@@ -57,6 +96,7 @@ export function toChatParams(settings: AiSummarySettings): ChatParams {
 		temperature: settings.temperature,
 		maxTokens: settings.maxTokens,
 		timeoutSeconds: settings.timeoutSeconds,
+		extraBody: parseExtraBody(settings.extraBody),
 	};
 }
 
@@ -81,6 +121,7 @@ export function applyMaxTokens(body: Record<string, unknown>, maxTokens: number,
  * - 推理模型（o 系/gpt-5）拒绝自定义 temperature 参数（请求 400），省略后由服务端按固定采样执行
  * - maxTokens ≤0 时省略上限参数
  * - stream 时附带 stream_options 以获取用量（服务商明确拒绝该参数时由调用方去除后重试）
+ * - 末尾合并自定义请求参数（解析时已剔除保留字段，不会覆盖以上内容）
  * （导出供单元测试）
  */
 export function buildChatBody(
@@ -100,6 +141,7 @@ export function buildChatBody(
 		body.stream = true;
 		if (options.includeStreamOptions) body.stream_options = { include_usage: true };
 	}
+	Object.assign(body, params.extraBody);
 	return body;
 }
 

@@ -1,7 +1,9 @@
 import { normalizePath, TAbstractFile, TFile, TFolder, type App } from 'obsidian';
 import { t } from '../i18n';
+import { DEFAULT_FILE_NAME_TEMPLATE } from '../types';
 import type { AiSummarySettings, SummaryResult, TokenUsage, VideoMeta } from '../types';
 import {
+	composeSummaryMarkdown,
 	escapeYaml,
 	formatDate,
 	formatDateTime,
@@ -49,10 +51,36 @@ export function resolveSummaryTags(settings: AiSummarySettings): string[] {
 	return ['ai-summary', 'bilibili', t('defaultVideoTag')];
 }
 
-/** 生成安全的文件名主体：{bvid}-{sanitized_title}；手动转写（无 bvid）仅用标题 */
-function buildBaseName(meta: VideoMeta): string {
-	const title = sanitizeFileName(meta.title, 60);
-	return meta.bvid ? sanitizeFileName(`${meta.bvid}-${title}`, 120) : sanitizeFileName(title, 120);
+/** 文件名模板变量：各值先行清理（标题限 60 字符，与历史命名一致）；日期取保存时刻，{{pubdate}} 为视频发布日期 */
+function renderFileNameVars(meta: VideoMeta, now: Date): Record<string, string> {
+	return {
+		bvid: sanitizeFileName(meta.bvid, 40),
+		title: sanitizeFileName(meta.title, 60),
+		author: sanitizeFileName(meta.author, 40),
+		year: String(now.getFullYear()),
+		month: String(now.getMonth() + 1).padStart(2, '0'),
+		date: formatDate(now),
+		pubdate: meta.publishDate > 0 ? formatUnixDate(meta.publishDate) : '',
+	};
+}
+
+/**
+ * 生成安全的文件名主体。默认模板 {{bvid}}-{{title}} 与历史命名完全一致；
+ * 手动转写（无 BV 号）固定用标题命名（模板中的 {{bvid}} 会渲染为空，留下悬空分隔符）；
+ * 模板留空或渲染后不含有效字符时回退默认模板（导出供单元测试）。
+ */
+export function buildBaseName(
+	meta: VideoMeta,
+	template = DEFAULT_FILE_NAME_TEMPLATE,
+	now = new Date(),
+): string {
+	const title = sanitizeFileName(meta.title, 120);
+	if (!meta.bvid) return title;
+	const vars = renderFileNameVars(meta, now);
+	const render = (value: string): string => sanitizeFileName(renderTemplate(value, vars), 120);
+	// sanitizeFileName 对空串返回 'untitled'：视为无效渲染并回退默认模板
+	const base = render((template ?? '').trim());
+	return base !== 'untitled' ? base : render(DEFAULT_FILE_NAME_TEMPLATE);
 }
 
 function withTimestampSuffix(base: string, d: Date): string {
@@ -132,8 +160,18 @@ function buildFrontmatter(
 	return lines.join('\n');
 }
 
+/** buildMarkdown 的可选字段（preserve / transcript / usage 收拢为参数对象） */
+export interface MarkdownBuildOptions {
+	/** 更新已有笔记时需保留的内容（created 时间、旧标签） */
+	preserve?: MarkdownPreserve;
+	/** 原始字幕文本：transcriptSaveMode 为 appendix 时写入折叠附录 */
+	transcript?: string;
+	/** 本次生成的 token 用量：写入 frontmatter tokens_total 供 Dataview 聚合 */
+	usage?: TokenUsage | null;
+}
+
 /**
- * 组装完整 Markdown 内容；封面可选嵌入，字幕缺失等限制说明以引用块写入正文，
+ * 组装完整 Markdown 内容；封面可选嵌入，生成说明（字幕分段 / 用量等缺失提示）以引用块写入正文，
  * 原始字幕在「笔记附录」模式下以折叠引用标注附在正文末尾。
  */
 export function buildMarkdown(
@@ -141,27 +179,27 @@ export function buildMarkdown(
 	summary: string,
 	settings: AiSummarySettings,
 	notes: string[] = [],
-	preserve?: MarkdownPreserve,
-	transcript?: string,
-	usage?: TokenUsage | null,
+	options: MarkdownBuildOptions = {},
 ): string {
 	// 最终标签集 = 设置标签 ∪ 更新时并入的旧笔记标签；frontmatter 与正文共用同一集合
-	const tags = [...new Set([...resolveSummaryTags(settings), ...(preserve?.extraTags ?? [])])];
+	const tags = [...new Set([...resolveSummaryTags(settings), ...(options.preserve?.extraTags ?? [])])];
 	const parts: string[] = [];
 	if (settings.writeFrontmatter) {
-		parts.push(buildFrontmatter(meta, settings, tags, preserve, usage));
+		parts.push(buildFrontmatter(meta, settings, tags, options.preserve, options.usage));
 	}
 	const cover = meta.cover.trim();
 	if (settings.embedCover && cover) {
 		parts.push(`![${t('coverAlt')}](${cover})`);
 	}
-	parts.push(`# ${meta.title}`);
-	parts.push(summary.trim());
-	for (const note of notes) {
-		parts.push(`> ${t('notePrefix')}${note}`);
+	parts.push(composeSummaryMarkdown(meta.title, summary));
+	// 「笔记写入生成说明」关闭时，分段 / 用量等说明仅在总结页展示，不进入笔记
+	if (settings.writeGenerationNotes) {
+		for (const note of notes) {
+			parts.push(`> ${t('notePrefix')}${note}`);
+		}
 	}
-	if (transcript?.trim() && settings.transcriptSaveMode === 'appendix') {
-		parts.push(buildTranscriptAppendix(transcript));
+	if (options.transcript?.trim() && settings.transcriptSaveMode === 'appendix') {
+		parts.push(buildTranscriptAppendix(options.transcript));
 	}
 	parts.push(`## ${t('tagsHeading')}`);
 	parts.push(tags.map((tag) => `#${tag}`).join(' '));
@@ -189,13 +227,20 @@ function buildTranscriptAppendix(transcript: string): string {
 
 /**
  * 从笔记正文中提取「原始字幕」附录的转写文本（对应 buildTranscriptAppendix 的折叠标注格式）。
- * 通过引用标注与代码围栏标记定位，不依赖界面语言的标题文案；
+ * 通过引用标注与代码围栏标记定位，**优先取最后一个** quote 标注（附录总是构建在正文后段，
+ * 避免用户正文中自有的折叠引用被误取），不依赖界面语言的标题文案。
  * 围栏长度以实际开栏为准（正文含 ``` 行时构建器会使用更长围栏）。导出供单元测试。
  */
 export function extractTranscriptAppendix(content: string): string | null {
 	const lines = content.split('\n');
 	const calloutPattern = /^>\s*\[!quote\]-\s/;
-	const start = lines.findIndex((line) => calloutPattern.test(line));
+	let start = -1;
+	for (let i = lines.length - 1; i >= 0; i--) {
+		if (calloutPattern.test(lines[i] ?? '')) {
+			start = i;
+			break;
+		}
+	}
 	if (start < 0) return null;
 	let openFence: string | null = null;
 	let fenceIndex = -1;
@@ -285,7 +330,7 @@ export async function saveSummaryToFile(
 	const dir = resolveOutputDir(settings.outputDir);
 	await ensureFolder(app, dir);
 
-	const base = buildBaseName(result.meta);
+	const base = buildBaseName(result.meta, settings.fileNameTemplate);
 	// 字幕文本交由 buildMarkdown 按「原始字幕保存」设置决定是否写入附录；伴生文件模式在保存成功后由调用方另行写入
 	const transcript = result.subtitle.text;
 
@@ -304,7 +349,13 @@ export async function saveSummaryToFile(
 		}
 		if (choice === 'cancel') return null;
 		if (choice === 'update') {
-			const content = buildMarkdown(result.meta, result.summary, settings, result.notes, buildPreserve(app, newest), transcript, result.usage);
+			const content = buildMarkdown(
+				result.meta,
+				result.summary,
+				settings,
+				result.notes,
+				{ preserve: buildPreserve(app, newest), transcript, usage: result.usage },
+			);
 			await app.vault.modify(newest, content);
 			return { path: normalizePath(newest.path), action: 'overwritten' };
 		}
@@ -350,9 +401,11 @@ export async function saveSummaryToFile(
 		result.summary,
 		settings,
 		result.notes,
-		existing instanceof TFile ? buildPreserve(app, existing) : undefined,
-		transcript,
-		result.usage,
+		{
+			preserve: existing instanceof TFile ? buildPreserve(app, existing) : undefined,
+			transcript,
+			usage: result.usage,
+		},
 	);
 	if (existing instanceof TFile) {
 		await app.vault.modify(existing, content);
@@ -382,7 +435,7 @@ export async function saveAnkiCsv(
 ): Promise<string> {
 	const dir = resolveOutputDir(settings.outputDir);
 	await ensureFolder(app, dir);
-	const base = buildBaseName(meta);
+	const base = buildBaseName(meta, settings.fileNameTemplate);
 	const path = dir ? `${normalizePath(dir)}/${base}-anki.csv` : `${base}-anki.csv`;
 	const existing = app.vault.getAbstractFileByPath(path);
 	if (existing instanceof TFile) {
@@ -420,7 +473,7 @@ export async function saveTranscriptFile(
 ): Promise<string> {
 	const dir = resolveOutputDir(settings.outputDir);
 	await ensureFolder(app, dir);
-	const base = buildBaseName(meta);
+	const base = buildBaseName(meta, settings.fileNameTemplate);
 	const path = dir ? `${normalizePath(dir)}/${base}-transcript.md` : `${base}-transcript.md`;
 	const existing = app.vault.getAbstractFileByPath(path);
 	const content = buildTranscriptMarkdown(meta, transcript);

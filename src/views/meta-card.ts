@@ -7,7 +7,12 @@ export interface MetaCardCallbacks {
 	onTrackSelect: (track: SubtitleTrack) => void;
 }
 
-/** 视频元数据卡片：信息行 + 分P / 字幕轨道切换条（多于一项时展示，iOS 分段控件风格） */
+export interface MetaCardOptions {
+	/** 是否显示封面缩略图（远程图片；总结页「显示视频封面」设置） */
+	showCover: boolean;
+}
+
+/** 视频元数据卡片：封面 + 标题 + 概要行 + 信息行，末尾为分P / 字幕轨道切换条（多于一项时展示） */
 export class MetaCardView {
 	private readonly container: HTMLElement;
 	private readonly callbacks: MetaCardCallbacks;
@@ -23,11 +28,40 @@ export class MetaCardView {
 		tracks: SubtitleTrack[],
 		pages: VideoPage[],
 		activePageCid: number | null,
+		options: MetaCardOptions = { showCover: true },
 	): void {
 		const container = this.container;
 		container.empty();
-		container.createEl('h3', { text: meta.title });
-		const grid = container.createDiv({ cls: 'aisum-meta-grid' });
+		const head = container.createDiv({ cls: 'aisum-meta-head' });
+		const cover = meta.cover.trim();
+		if (cover && options.showCover) {
+			// 封面来自 Bilibili 图片 CDN：no-referrer 规避防盗链；加载失败（离线 / 受限网络）时移除占位避免破图
+			const image = head.createEl('img', {
+				cls: 'aisum-meta-cover',
+				attr: { src: cover, alt: t('coverAlt'), loading: 'lazy', referrerpolicy: 'no-referrer' },
+			});
+			image.addEventListener('error', () => image.remove(), { once: true });
+		}
+		const body = head.createDiv({ cls: 'aisum-meta-body' });
+
+		// 标题：有视频链接时可直接跳转到视频页
+		if (meta.url) {
+			body.createEl('a', {
+				cls: 'aisum-meta-title external-link',
+				text: meta.title,
+				attr: { href: meta.url, target: '_blank', rel: 'noopener noreferrer' },
+			});
+		} else {
+			body.createEl('h3', { cls: 'aisum-meta-title', text: meta.title });
+		}
+
+		// 概要行：作者 · 时长 · 发布（手动转写模式下部分字段缺失，按条件拼接）
+		const overview = [meta.author];
+		if (meta.duration > 0) overview.push(formatDuration(meta.duration));
+		if (meta.publishDate > 0) overview.push(formatUnixDate(meta.publishDate) || t('unknownDate'));
+		body.createDiv({ cls: 'aisum-meta-overview', text: overview.join(' · ') });
+
+		const grid = body.createDiv({ cls: 'aisum-meta-grid' });
 		const addRow = (label: string, value: string, href?: string): void => {
 			const row = grid.createDiv({ cls: 'aisum-meta-row' });
 			row.createSpan({ cls: 'aisum-meta-label', text: label });
@@ -41,12 +75,6 @@ export class MetaCardView {
 				row.createSpan({ cls: 'aisum-meta-value', text: value });
 			}
 		};
-		addRow(t('metaAuthor'), meta.author);
-		// 手动转写模式下部分字段缺失，按条件渲染
-		if (meta.duration > 0) addRow(t('metaDuration'), formatDuration(meta.duration));
-		if (meta.publishDate > 0) {
-			addRow(t('metaPublish'), formatUnixDate(meta.publishDate) || t('unknownDate'));
-		}
 		if (meta.bvid) addRow(t('metaBvid'), meta.bvid);
 		addRow(
 			t('metaSubtitle'),

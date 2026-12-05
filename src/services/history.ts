@@ -5,6 +5,8 @@ export interface HistoryEntry {
 	title: string;
 	bvid: string;
 	path: string;
+	/** 笔记最后修改时间（Unix 毫秒），供面板展示日期 */
+	updated: number;
 }
 
 /**
@@ -12,7 +14,7 @@ export interface HistoryEntry {
  * 按文件修改时间降序。全部命中 metadataCache 索引，无磁盘读取。
  */
 export async function getRecentSummaries(app: App, limit: number): Promise<HistoryEntry[]> {
-	const entries: (HistoryEntry & { mtime: number })[] = [];
+	const entries: HistoryEntry[] = [];
 	for (const file of app.vault.getMarkdownFiles()) {
 		if (!(file instanceof TFile)) continue;
 		const frontmatter = app.metadataCache.getFileCache(file)?.frontmatter;
@@ -23,8 +25,8 @@ export async function getRecentSummaries(app: App, limit: number): Promise<Histo
 			typeof frontmatter.title === 'string' && frontmatter.title.trim()
 				? frontmatter.title.trim()
 				: file.basename;
-		entries.push({ title, bvid, path: file.path, mtime: file.stat.mtime });
+		entries.push({ title, bvid, path: file.path, updated: file.stat.mtime });
 	}
-	entries.sort((a, b) => b.mtime - a.mtime);
-	return entries.slice(0, Math.max(1, limit)).map(({ title, bvid, path }) => ({ title, bvid, path }));
+	entries.sort((a, b) => b.updated - a.updated);
+	return entries.slice(0, Math.max(1, limit));
 }

@@ -8,8 +8,11 @@ import { checkCookieLogin } from '../services/bilibili';
 import { resolvePromptTemplate } from '../services/llm';
 import { fetchModels, testConnection, toChatParams } from '../services/openai-client';
 import { DEFAULT_SETTINGS } from '../types';
-import type { AiSummarySettings, ConflictStrategy, TranscriptSaveMode } from '../types';
+import type { ConflictStrategy, TranscriptSaveMode } from '../types';
 import { describeError } from '../utils/text';
+import { dropdownRow, numberRow, toggleRow } from './builders';
+import type { RowBuilder } from './builders';
+import { numberValidator } from './helpers';
 import {
 	addPromptPreset,
 	addProvider,
@@ -17,87 +20,29 @@ import {
 	applyToActivePromptPreset,
 	deletePromptPreset,
 	deleteProvider,
+	restorePromptPresetDefault,
 	switchPromptPreset,
 	switchProvider,
 } from './profiles';
-import { numberValidator, populateValidatedSetting, toNumberOrNull } from './helpers';
+import {
+	buildAccentColor,
+	buildAutoCopySummary,
+	buildDanmakuSampleLimit,
+	buildDistillConcurrency,
+	buildExtraBody,
+	buildExtraInstructions,
+	buildFileNameTemplate,
+	buildLinkTimestamps,
+	buildShowCover,
+	buildShowHistory,
+	buildWriteGenerationNotes,
+} from './rows-extra';
 
 // 示例值以常量形式引用（默认配置与占位提示共用）
 const EXAMPLE_BASE_URL = DEFAULT_SETTINGS.apiBaseUrl;
 const EXAMPLE_MODEL = DEFAULT_SETTINGS.model;
 const EXAMPLE_LANG_PREFS = DEFAULT_SETTINGS.subtitleLangPrefs;
 const EXAMPLE_OUTPUT_DIR = DEFAULT_SETTINGS.outputDir;
-
-type RowBuilder = (setting: Setting, tab: AiSummarySettingTab) => void;
-
-/** 布尔开关行构建器工厂 */
-function toggleRow(
-	read: (settings: AiSummarySettings) => boolean,
-	apply: (settings: AiSummarySettings, value: boolean) => void,
-): RowBuilder {
-	return (setting, tab) => {
-		setting.addToggle((toggle) =>
-			toggle.setValue(read(tab.plugin.settings)).onChange(async (value) => {
-				apply(tab.plugin.settings, value);
-				await tab.plugin.saveSettings();
-			}),
-		);
-	};
-}
-
-interface DropdownOptionSpec {
-	value: string;
-	label: string;
-}
-
-/** 下拉行构建器工厂（选项静态） */
-function dropdownRow(
-	options: DropdownOptionSpec[],
-	read: (settings: AiSummarySettings) => string,
-	apply: (settings: AiSummarySettings, value: string) => void,
-): RowBuilder {
-	return (setting, tab) => {
-		setting.addDropdown((dropdown) => {
-			for (const option of options) {
-				dropdown.addOption(option.value, option.label);
-			}
-			dropdown
-				.setValue(read(tab.plugin.settings))
-				.onChange(async (value) => {
-					apply(tab.plugin.settings, value);
-					await tab.plugin.saveSettings();
-				});
-		});
-	};
-}
-
-/** 数值输入行构建器工厂：占位符 + 范围校验 + 落盘（非法值红框内联提示） */
-function numberRow(options: {
-	nameKey: keyof Messages;
-	descKey: keyof Messages;
-	placeholder: string;
-	read: (settings: AiSummarySettings) => number;
-	validate: (value: string) => string | null;
-	apply: (tab: AiSummarySettingTab, value: number) => void;
-}): RowBuilder {
-	return (setting, tab) => {
-		populateValidatedSetting(setting, {
-			name: t(options.nameKey),
-			desc: t(options.descKey),
-			placeholder: options.placeholder,
-			value: String(options.read(tab.plugin.settings)),
-			inputType: 'number',
-			validate: options.validate,
-			onValid: async (value) => {
-				const parsed = toNumberOrNull(value);
-				if (parsed !== null) {
-					options.apply(tab, parsed);
-					await tab.plugin.saveSettings();
-				}
-			},
-		});
-	};
-}
 
 const buildTemperature = numberRow({
 	nameKey: 'settingsTemperature',
@@ -336,6 +281,11 @@ function buildPromptPresetManager(setting: Setting, tab: AiSummarySettingTab): v
 			deletePromptPreset(tab.plugin, () => tab.rerender());
 		}),
 	);
+	setting.addExtraButton((button) =>
+		button.setIcon('rotate-ccw').setTooltip(t('presetRestoreDefault')).onClick(() => {
+			restorePromptPresetDefault(tab.plugin, () => tab.rerender());
+		}),
+	);
 }
 
 function buildPrompt(setting: Setting, tab: AiSummarySettingTab): void {
@@ -413,6 +363,17 @@ function buildCookie(setting: Setting, tab: AiSummarySettingTab): void {
 	});
 }
 
+function buildAnkiSections(setting: Setting, tab: AiSummarySettingTab): void {
+	setting.setName(t('settingsAnkiSections')).setDesc(t('settingsAnkiSectionsDesc'));
+	setting.addText((text) => {
+		text.setPlaceholder('Key concepts').setValue(tab.plugin.settings.ankiCardSections);
+		text.onChange(async (value) => {
+			tab.plugin.settings.ankiCardSections = value;
+			await tab.plugin.saveSettings();
+		});
+	});
+}
+
 function buildCheckCookie(setting: Setting, tab: AiSummarySettingTab): void {
 	setting.setName(t('settingsCheckCookie')).setDesc(t('settingsCheckCookieDesc'));
 	setting.addButton((button) =>
@@ -437,8 +398,58 @@ function buildCheckCookie(setting: Setting, tab: AiSummarySettingTab): void {
 	);
 }
 
-/** 设置分区与行注册表：声明式渲染（1.13+）与旧版 display() 兜底共用同一批构建器，避免双 UI 漂移 */
-const SETTING_SECTIONS: { headingKey: keyof Messages; rows: { nameKey: keyof Messages; descKey: keyof Messages; build: RowBuilder }[] }[] = [
+/**
+ * 跨语言搜索关键词：声明式设置搜索对 name/desc 索引之外，另收录本词表的关键词，
+ * 使中文界面下可搜英文词、英文界面下可搜中文词。键为行 nameKey。
+ */
+const SEARCH_ALIASES: Partial<Record<keyof Messages, string[]>> = {
+	settingsUiLanguage: ['language', '语言'],
+	settingsActiveProvider: ['profile', '档案', 'provider'],
+	settingsBaseUrl: ['url', '地址', 'endpoint'],
+	settingsApiKey: ['key', '密钥', 'secret'],
+	settingsModel: ['model', '模型'],
+	settingsTemperature: ['temperature', '温度', 'sampling'],
+	settingsMaxTokens: ['token', '令牌', 'max'],
+	settingsTimeout: ['timeout', '超时', '超时时间'],
+	settingsExtraBody: ['json', 'extra body', '请求参数', '自定义参数', 'thinking'],
+	settingsStreamOutput: ['stream', '流式', '流式输出'],
+	settingsTestApi: ['test', '测试', '连接', 'connection'],
+	settingsActivePreset: ['preset', '预设', 'profile'],
+	settingsPrompt: ['prompt', '提示词', '模板', 'template'],
+	settingsExtraInstructions: ['instructions', '附加指令', '补充要求'],
+	settingsSummaryLang: ['language', '语言'],
+	settingsSubtitlePrefs: ['subtitle', '字幕'],
+	settingsDanmaku: ['danmaku', '弹幕'],
+	settingsDanmakuLimit: ['danmaku', '弹幕', '采样', 'sample', 'limit'],
+	settingsChunkCharLimit: ['chunk', '分段', 'limit', '上限'],
+	settingsDistillConcurrency: ['concurrency', '并发', 'distill', '分段提炼'],
+	settingsLinkTimestamps: ['timestamp', '时间戳', '链接', 'link'],
+	settingsOutputDir: ['folder', '目录', 'folder path'],
+	settingsFileNameTemplate: ['filename', '文件名', 'template', '模板'],
+	settingsFrontmatter: ['frontmatter', '元数据', 'metadata'],
+	settingsEmbedCover: ['cover', '封面'],
+	settingsNoteTags: ['tag', '标签'],
+	settingsTranscript: ['transcript', '字幕', 'subtitle', '字幕文本'],
+	settingsWriteNotes: ['notes', '说明', '用量', 'usage'],
+	settingsAutoSave: ['auto save', '自动保存'],
+	settingsOpenAfterSave: ['open', '打开', 'open note'],
+	settingsAutoCopy: ['copy', '复制', 'clipboard', '剪贴板'],
+	settingsConflict: ['conflict', '冲突', '重名'],
+	settingsBatchConcurrency: ['concurrency', '并发', 'batch'],
+	settingsHistoryLimit: ['history', '历史', 'recent'],
+	settingsAnkiSections: ['anki', 'anki card', '卡片', 'sections', '章节'],
+	settingsAccent: ['accent', '强调色', '主题色', 'color', '颜色'],
+	settingsShowCover: ['cover', '封面', '缩略图'],
+	settingsShowHistory: ['history', '历史', '最近总结', 'recent', 'panel', '面板'],
+	settingsCookie: ['cookie', '登录', 'bilibili'],
+	settingsCheckCookie: ['cookie', '登录', '校验'],
+};
+
+/** 设置分区与行注册表：声明式渲染（1.13+）按此逐行创建 Setting，控件交给各行的构建器填充 */
+const SETTING_SECTIONS: {
+	headingKey: keyof Messages;
+	rows: { nameKey: keyof Messages; descKey: keyof Messages; build: RowBuilder }[];
+}[] = [
 	{
 		headingKey: 'settingsGeneral',
 		rows: [{ nameKey: 'settingsUiLanguage', descKey: 'settingsUiLanguageDesc', build: buildUiLanguage }],
@@ -453,6 +464,7 @@ const SETTING_SECTIONS: { headingKey: keyof Messages; rows: { nameKey: keyof Mes
 			{ nameKey: 'settingsTemperature', descKey: 'settingsTemperatureDesc', build: buildTemperature },
 			{ nameKey: 'settingsMaxTokens', descKey: 'settingsMaxTokensDesc', build: buildMaxTokens },
 			{ nameKey: 'settingsTimeout', descKey: 'settingsTimeoutDesc', build: buildTimeout },
+			{ nameKey: 'settingsExtraBody', descKey: 'settingsExtraBodyDesc', build: buildExtraBody },
 			{ nameKey: 'settingsStreamOutput', descKey: 'settingsStreamOutputDesc', build: buildStreamOutput },
 			{ nameKey: 'settingsTestApi', descKey: 'settingsTestApiDesc', build: buildTestApi },
 		],
@@ -462,6 +474,7 @@ const SETTING_SECTIONS: { headingKey: keyof Messages; rows: { nameKey: keyof Mes
 		rows: [
 			{ nameKey: 'settingsActivePreset', descKey: 'settingsPresetsDesc', build: buildPromptPresetManager },
 			{ nameKey: 'settingsPrompt', descKey: 'settingsPromptDesc', build: buildPrompt },
+			{ nameKey: 'settingsExtraInstructions', descKey: 'settingsExtraInstructionsDesc', build: buildExtraInstructions },
 			{ nameKey: 'settingsSummaryLang', descKey: 'settingsSummaryLangDesc', build: buildSummaryLang },
 			{ nameKey: 'settingsSubtitlePrefs', descKey: 'settingsSubtitlePrefsDesc', build: buildSubtitlePrefs },
 			{
@@ -474,13 +487,18 @@ const SETTING_SECTIONS: { headingKey: keyof Messages; rows: { nameKey: keyof Mes
 					},
 				),
 			},
+			{ nameKey: 'settingsDanmakuLimit', descKey: 'settingsDanmakuLimitDesc', build: buildDanmakuSampleLimit },
 			{ nameKey: 'settingsChunkCharLimit', descKey: 'settingsChunkCharLimitDesc', build: buildChunkCharLimit },
+			{ nameKey: 'settingsDistillConcurrency', descKey: 'settingsDistillConcurrencyDesc', build: buildDistillConcurrency },
+			{ nameKey: 'settingsLinkTimestamps', descKey: 'settingsLinkTimestampsDesc', build: buildLinkTimestamps },
+			{ nameKey: 'settingsAutoCopy', descKey: 'settingsAutoCopyDesc', build: buildAutoCopySummary },
 		],
 	},
 	{
 		headingKey: 'settingsOutput',
 		rows: [
 			{ nameKey: 'settingsOutputDir', descKey: 'settingsOutputDirDesc', build: buildOutputDir },
+			{ nameKey: 'settingsFileNameTemplate', descKey: 'settingsFileNameTemplateDesc', build: buildFileNameTemplate },
 			{
 				nameKey: 'settingsFrontmatter',
 				descKey: 'settingsFrontmatterDesc',
@@ -506,7 +524,7 @@ const SETTING_SECTIONS: { headingKey: keyof Messages; rows: { nameKey: keyof Mes
 				nameKey: 'settingsTranscript',
 				descKey: 'settingsTranscriptDesc',
 				build: dropdownRow(
-					[
+					() => [
 						{ value: 'off', label: t('transcriptOff') },
 						{ value: 'appendix', label: t('transcriptAppendix') },
 						{ value: 'file', label: t('transcriptFile') },
@@ -517,6 +535,7 @@ const SETTING_SECTIONS: { headingKey: keyof Messages; rows: { nameKey: keyof Mes
 					},
 				),
 			},
+			{ nameKey: 'settingsWriteNotes', descKey: 'settingsWriteNotesDesc', build: buildWriteGenerationNotes },
 			{
 				nameKey: 'settingsAutoSave',
 				descKey: 'settingsAutoSaveDesc',
@@ -541,7 +560,7 @@ const SETTING_SECTIONS: { headingKey: keyof Messages; rows: { nameKey: keyof Mes
 				nameKey: 'settingsConflict',
 				descKey: 'settingsConflictDesc',
 				build: dropdownRow(
-					[
+					() => [
 						{ value: 'timestamp', label: t('conflictTimestamp') },
 						{ value: 'overwrite', label: t('conflictOverwrite') },
 						{ value: 'ask', label: t('conflictAsk') },
@@ -556,7 +575,7 @@ const SETTING_SECTIONS: { headingKey: keyof Messages; rows: { nameKey: keyof Mes
 				nameKey: 'settingsBatchConcurrency',
 				descKey: 'settingsBatchConcurrencyDesc',
 				build: dropdownRow(
-					[
+					() => [
 						{ value: '1', label: t('batchConcurrencySequential') },
 						{ value: '2', label: '2' },
 						{ value: '3', label: '3' },
@@ -571,6 +590,15 @@ const SETTING_SECTIONS: { headingKey: keyof Messages; rows: { nameKey: keyof Mes
 				),
 			},
 			{ nameKey: 'settingsHistoryLimit', descKey: 'settingsHistoryLimitDesc', build: buildHistoryLimit },
+			{ nameKey: 'settingsAnkiSections', descKey: 'settingsAnkiSectionsDesc', build: buildAnkiSections },
+		],
+	},
+	{
+		headingKey: 'settingsPage',
+		rows: [
+			{ nameKey: 'settingsAccent', descKey: 'settingsAccentDesc', build: buildAccentColor },
+			{ nameKey: 'settingsShowCover', descKey: 'settingsShowCoverDesc', build: buildShowCover },
+			{ nameKey: 'settingsShowHistory', descKey: 'settingsShowHistoryDesc', build: buildShowHistory },
 		],
 	},
 	{
@@ -603,6 +631,7 @@ export class AiSummarySettingTab extends PluginSettingTab {
 			items: section.rows.map((row) => ({
 				name: t(row.nameKey),
 				desc: t(row.descKey),
+				aliases: SEARCH_ALIASES[row.nameKey],
 				render: (setting: Setting) => {
 					row.build(setting, this);
 				},

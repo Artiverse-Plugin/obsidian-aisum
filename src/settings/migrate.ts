@@ -1,5 +1,8 @@
 import { getLocale } from '../i18n';
+import { resolveDanmakuSampleLimit } from '../services/danmaku';
+import { resolveDistillConcurrency } from '../services/llm';
 import { DEFAULT_SETTINGS } from '../types';
+import { ACCENT_COLORS } from '../types';
 import type { AiSummarySettings, PromptPreset, ProviderProfile, TranscriptSaveMode } from '../types';
 
 /** transcriptSaveMode 的合法取值；存储中出现未知值时回退为默认 */
@@ -11,6 +14,7 @@ const TRANSCRIPT_MODES: readonly TranscriptSaveMode[] = ['off', 'appendix', 'fil
  * - v3 → v4：API 配置迁入 Provider 档案（providers/activeProvider）
  * - v4 → v5：提示词迁入预设（promptPresets/activePromptPreset），新增批量并发度
  * - v5 → v6：采样参数（temperature/maxTokens/timeoutSeconds）迁入档案并镜像
+ * - v6 之后新增的设置项均为「默认值兜底 + 取值规范化」，无需递增数据版本
  * - 数值字段规范化，修复旧版本可能保存的非法值
  */
 export function migrateSettings(stored: Record<string, unknown>, fromVersion: number): AiSummarySettings {
@@ -36,6 +40,19 @@ export function migrateSettings(stored: Record<string, unknown>, fromVersion: nu
 	// 历史条目数钳制到 1-50
 	if (!Number.isInteger(settings.historyLimit) || settings.historyLimit < 1 || settings.historyLimit > 50) {
 		settings.historyLimit = DEFAULT_SETTINGS.historyLimit;
+	}
+	// 分段提炼并发数 / 弹幕采样条数：合法范围由服务层的解析函数统一约束，非法值回退其默认值
+	settings.distillConcurrency = resolveDistillConcurrency(settings);
+	settings.danmakuSampleLimit = resolveDanmakuSampleLimit(settings.danmakuSampleLimit);
+	// 强调色：未知值回退为默认
+	if (!(ACCENT_COLORS as readonly string[]).includes(settings.accentColor)) {
+		settings.accentColor = DEFAULT_SETTINGS.accentColor;
+	}
+	// 文本字段：非字符串回退默认；文件名模板不接受空白
+	if (typeof settings.extraInstructions !== 'string') settings.extraInstructions = DEFAULT_SETTINGS.extraInstructions;
+	if (typeof settings.extraBody !== 'string') settings.extraBody = DEFAULT_SETTINGS.extraBody;
+	if (typeof settings.fileNameTemplate !== 'string' || settings.fileNameTemplate.trim() === '') {
+		settings.fileNameTemplate = DEFAULT_SETTINGS.fileNameTemplate;
 	}
 	if (settings.uiLanguage !== 'en') settings.uiLanguage = 'zh';
 	// 字幕保存方式规范化：未知值回退为默认
@@ -72,6 +89,7 @@ function migrateProviders(settings: AiSummarySettings): void {
 				temperature: settings.temperature,
 				maxTokens: settings.maxTokens,
 				timeoutSeconds: settings.timeoutSeconds,
+				extraBody: settings.extraBody,
 			},
 		];
 	}
@@ -86,6 +104,8 @@ function migrateProviders(settings: AiSummarySettings): void {
 		if (!Number.isInteger(profile.timeoutSeconds) || profile.timeoutSeconds < 1) {
 			profile.timeoutSeconds = settings.timeoutSeconds;
 		}
+		// 回填 v6 及更早档案缺失的自定义请求参数（取当时全局值，通常为空）
+		if (typeof profile.extraBody !== 'string') profile.extraBody = settings.extraBody;
 	}
 }
 

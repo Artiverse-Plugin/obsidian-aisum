@@ -61,6 +61,24 @@ export function formatDateTime(d: Date): string {
 	return `${formatDate(d)} ${hh}:${mi}:${ss}`;
 }
 
+/** 本地 “YYYY-MM-DD HH:mm”（历史面板等紧凑日期展示）；无效日期返回空串 */
+export function formatShortDateTime(d: Date): string {
+	if (Number.isNaN(d.getTime())) return '';
+	return `${formatDate(d)} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+/**
+ * 组装「一级标题 + 总结正文」：提示词模板要求模型以 `# 标题` 开头，
+ * 正文首个非空行已是同名一级标题时不再重复添加，避免笔记与预览出现两个相同的 H1。
+ */
+export function composeSummaryMarkdown(title: string, summary: string): string {
+	const body = summary.trim();
+	const firstLine = body.split('\n').find((line) => line.trim() !== '') ?? '';
+	const heading = /^#\s+(.+?)\s*$/.exec(firstLine);
+	if (heading?.[1]?.trim() === title.trim()) return body;
+	return `# ${title.trim()}\n\n${body}`;
+}
+
 /** 文件冲突时间戳后缀：YYYYMMDD-HHmmss */
 export function timestampSuffix(d: Date): string {
 	const hh = String(d.getHours()).padStart(2, '0');
