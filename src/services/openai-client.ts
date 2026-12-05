@@ -294,14 +294,15 @@ export async function chatCompletion(
 			}
 			return response;
 		},
-		{
-			maxAttempts: LLM_MAX_ATTEMPTS,
-			baseDelayMs: LLM_RETRY_BASE_DELAY_MS,
-			shouldRetry: (error) => error instanceof LlmError && error.retryable,
-		},
-	);
+			{
+				maxAttempts: LLM_MAX_ATTEMPTS,
+				baseDelayMs: LLM_RETRY_BASE_DELAY_MS,
+				shouldRetry: (error) => error instanceof LlmError && error.retryable,
+				signal,
+			},
+		);
 
-	const json = safeParseJson(rawText);
+		const json = safeParseJson(rawText);
 	if (json === null) {
 		throw new LlmError(t('errLlmUnparseable', { status, body: truncate(rawText, 200) }));
 	}
@@ -513,12 +514,13 @@ export async function streamChatCompletion(
 				}
 				return { content: full, usage };
 			},
-			{
-				maxAttempts: LLM_MAX_ATTEMPTS,
-				baseDelayMs: LLM_RETRY_BASE_DELAY_MS,
-				// 已收到增量内容后不再重试，避免向用户重复输出
-				shouldRetry: (error) => error instanceof LlmError && error.retryable && !received,
-			},
+				{
+					maxAttempts: LLM_MAX_ATTEMPTS,
+					baseDelayMs: LLM_RETRY_BASE_DELAY_MS,
+					// 已收到增量内容后不再重试，避免向用户重复输出
+					shouldRetry: (error) => error instanceof LlmError && error.retryable && !received,
+					signal,
+				},
 		);
 	} catch (error) {
 		// 原生 fetch 受 CORS 约束（Obsidian 渲染进程跨域请求），部分自建/中转端点会直接拒绝。
@@ -563,9 +565,15 @@ export function parseModelsResponse(json: unknown): string[] {
 	return [...new Set(ids)].sort((a, b) => a.localeCompare(b));
 }
 
+/** /models 只依赖地址与密钥：拉取列表的目的正是选择模型，模型留空时不应拦截 */
+function assertModelsConfigured(params: ChatParams): void {
+	if (!params.baseUrl.trim()) throw new LlmError(t('errNoBaseUrl'));
+	if (!params.apiKey.trim()) throw new LlmError(t('errNoApiKey'));
+}
+
 /** 拉取服务商模型列表（GET /models，OpenAI 兼容）；失败或列表为空时抛错 */
 export async function fetchModels(params: ChatParams, signal?: AbortSignal): Promise<string[]> {
-	assertConfigured(params);
+	assertModelsConfigured(params);
 	const url = `${normalizeBaseUrl(params.baseUrl)}/models`;
 	try {
 		throwIfCancelled(signal);

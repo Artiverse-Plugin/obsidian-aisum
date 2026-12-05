@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { migrateSettings } from './migrate';
+import { DEFAULT_SETTINGS } from '../types';
 
 describe('migrateSettings', () => {
 	it('v1 旧配置（无档案）迁入默认档案', () => {
@@ -130,5 +131,20 @@ describe('migrateSettings', () => {
 		expect(legacy.providers[0]?.extraBody).toBe('{"thinking":{"type":"disabled"}}');
 		// 全新安装：由顶层配置迁入的默认档案同样带上该字段
 		expect(migrateSettings({}, 1).providers[0]?.extraBody).toBe('');
+	});
+	it('v6 → v7：「追加时间戳」此前与「询问」行为相同，迁移为 ask 以保持升级前的表现', () => {
+		expect(migrateSettings({ conflictStrategy: 'timestamp' }, 6).conflictStrategy).toBe('ask');
+		// 更早的版本同样迁移；其余策略不受影响
+		expect(migrateSettings({ conflictStrategy: 'timestamp' }, 1).conflictStrategy).toBe('ask');
+		expect(migrateSettings({ conflictStrategy: 'overwrite' }, 6).conflictStrategy).toBe('overwrite');
+		expect(migrateSettings({ conflictStrategy: 'ask' }, 6).conflictStrategy).toBe('ask');
+	});
+	it('v7 起：「追加时间戳」是用户的明确选择，保持不变', () => {
+		expect(migrateSettings({ conflictStrategy: 'timestamp' }, 7).conflictStrategy).toBe('timestamp');
+	});
+	it('冲突策略未知值回退默认；默认值为 ask', () => {
+		expect(DEFAULT_SETTINGS.conflictStrategy).toBe('ask');
+		expect(migrateSettings({ conflictStrategy: 'no-such-mode' }, 7).conflictStrategy).toBe('ask');
+		expect(migrateSettings({}, 7).conflictStrategy).toBe('ask');
 	});
 });

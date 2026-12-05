@@ -167,14 +167,9 @@ export const en: Messages = {
 	profileNew: 'New profile',
 	profileDelete: 'Delete active profile',
 	profileNewName: 'Profile',
-	defaultProfileName: 'Default',
 	noticeProfileLast: 'Keep at least one profile',
 
-	// Modals
-	conflictTitle: 'File already exists',
-	conflictPrompt: 'The target file exists. Choose how to save:',
-	btnOverwriteSave: 'Overwrite',
-	btnTimestampSave: 'Save with timestamp',
+	// Modal (existing-summary prompt)
 	existingTitle: 'Existing summary found',
 	existingPromptTemplate: 'This video already has {{count}} summaries. Latest:',
 	existingOverwriteWarning:
@@ -260,7 +255,8 @@ export const en: Messages = {
 	settingsBaseUrl: 'API base URL',
 	settingsBaseUrlDesc: 'Address of an OpenAI-compatible endpoint from any provider',
 	settingsApiKey: 'API key',
-	settingsApiKeyDesc: 'Stored only in local data.json; never uploaded or logged',
+	settingsApiKeyDesc:
+		'Stored only in local data.json; never uploaded anywhere except your configured API provider, and never logged. Note: with sync tools such as Obsidian Sync enabled, data.json may be synced to your other devices',
 	settingsApiKeyPlaceholder: 'Paste your API key here',
 	settingsModel: 'Model',
 	settingsModelDesc: 'Model ID as provided by your provider',
@@ -330,7 +326,8 @@ export const en: Messages = {
 	settingsOpenAfterSaveDesc:
 		'Open the saved note in a new tab; always skipped during batch runs to avoid flooding tabs',
 	settingsConflict: 'File conflict strategy',
-	settingsConflictDesc: 'How to handle when the target file already exists',
+	settingsConflictDesc:
+		'When an existing summary of the same video is found: Overwrite updates the latest note directly; Ask prompts you to update or save as new; Append timestamp saves a new file without asking',
 	conflictOverwrite: 'Overwrite',
 	conflictTimestamp: 'Append timestamp',
 	conflictAsk: 'Ask',
@@ -380,7 +377,7 @@ export const en: Messages = {
 	settingsBilibili: 'Bilibili',
 	settingsCookie: 'Bilibili cookie (optional)',
 	settingsCookieDesc:
-		'Paste the cookie header from your browser to access login-only content such as AI subtitles; stored locally only, optional',
+		'Paste the cookie header from your browser to access login-only content such as AI subtitles; stored only in local data.json (may be synced when a sync tool is enabled), optional',
 	settingsCookiePlaceholder: 'Paste the cookie header from your browser',
 
 	// Input validation

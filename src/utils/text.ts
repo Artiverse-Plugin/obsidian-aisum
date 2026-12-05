@@ -118,20 +118,35 @@ export function truncate(text: string, maxLength: number): string {
 
 /**
  * 将行首（允许列表 / 标题前缀）的 mm:ss 或 h:mm:ss 时间戳转换为 Bilibili 跳转链接。
- * 仅处理行首形式，避免误伤正文中的比例等数字；超出视频时长的时间戳不转换。
+ * 仅处理行首形式，避免误伤正文中的比例等数字；超出视频时长的时间戳不转换；
+ * 围栏代码块内的行不转换（代码里的 12:30 不是时间戳）。
  * 分钟位支持三位数：formatSubtitleTimestamp 对 >99:59 的长视频输出如 100:30。
+ * videoUrl 已带查询参数（如分P链接 ?p=2）时以 & 连接 t 参数。
  */
 export function linkifyTimestamps(text: string, videoUrl: string, durationSeconds: number): string {
-	const pattern = /^(\s*(?:[-*]\s*|#{1,6}\s*)?)(\d{1,3}:[0-5]\d(?::[0-5]\d)?)(?=\s|$|[^0-9:])/gm;
-	return text.replace(pattern, (match, prefix: string, timestamp: string) => {
-		const segments = timestamp.split(':').map((part) => Number(part));
-		const seconds =
-			segments.length >= 3
-				? (segments[0] ?? 0) * 3600 + (segments[1] ?? 0) * 60 + (segments[2] ?? 0)
-				: (segments[0] ?? 0) * 60 + (segments[1] ?? 0);
-		if (durationSeconds > 0 && seconds > durationSeconds + 5) return match;
-		return `${prefix}[${timestamp}](${videoUrl}?t=${seconds})`;
+	const separator = videoUrl.includes('?') ? '&' : '?';
+	// 逐行处理并跟踪围栏代码块：开栏记下标记，遇到同类且不短于它的围栏即闭合
+	const linePattern = /^(\s*(?:[-*]\s*|#{1,6}\s*)?)(\d{1,3}:[0-5]\d(?::[0-5]\d)?)(?=\s|$|[^0-9:])/;
+	let fence: string | null = null;
+	const lines = text.split('\n').map((line) => {
+		const marker = /^\s{0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+		if (marker) {
+			if (fence === null) fence = marker;
+			else if (marker[0] === fence[0] && marker.length >= fence.length) fence = null;
+			return line;
+		}
+		if (fence !== null) return line;
+		return line.replace(linePattern, (match, prefix: string, timestamp: string) => {
+			const segments = timestamp.split(':').map((part) => Number(part));
+			const seconds =
+				segments.length >= 3
+					? (segments[0] ?? 0) * 3600 + (segments[1] ?? 0) * 60 + (segments[2] ?? 0)
+					: (segments[0] ?? 0) * 60 + (segments[1] ?? 0);
+			if (durationSeconds > 0 && seconds > durationSeconds + 5) return match;
+			return `${prefix}[${timestamp}](${videoUrl}${separator}t=${seconds})`;
+		});
 	});
+	return lines.join('\n');
 }
 
 /** 统一将 unknown 错误转为可展示消息 */

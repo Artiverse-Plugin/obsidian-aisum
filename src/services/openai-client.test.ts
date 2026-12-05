@@ -373,4 +373,14 @@ describe('parseModelsResponse / fetchModels', () => {
 		mockRequestUrl(200, JSON.stringify({ data: [{ id: 'b' }, { id: 'a' }] }));
 		await expect(fetchModels(modelsParams)).resolves.toEqual(['a', 'b']);
 	});
+	it('fetchModels：模型留空也能拉取（拉取列表的目的正是选择模型）', async () => {
+		mockRequestUrl(200, JSON.stringify({ data: [{ id: 'b' }, { id: 'a' }] }));
+		await expect(fetchModels({ ...modelsParams, model: ' ' })).resolves.toEqual(['a', 'b']);
+		expect(requestUrlMock).toHaveBeenCalledTimes(1);
+	});
+	it('fetchModels：地址或密钥缺失时明确报错且不发请求', async () => {
+		await expect(fetchModels({ ...modelsParams, apiKey: ' ' })).rejects.toThrow('API Key');
+		await expect(fetchModels({ ...modelsParams, baseUrl: '' })).rejects.toThrow('Base URL');
+		expect(requestUrlMock).not.toHaveBeenCalled();
+	});
 });

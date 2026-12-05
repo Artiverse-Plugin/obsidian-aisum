@@ -1,9 +1,10 @@
 import { t } from '../i18n';
+import { DEFAULT_SETTINGS } from '../types';
 import { bilibiliHeaders, BilibiliError, fetchTextWithRetry } from './bilibili';
 import { formatSubtitleTimestamp } from '../utils/text';
 
-/** 弹幕采样上限：超长视频弹幕可达数万条，按时间均匀采样控制提示词体积 */
-export const DANMAKU_SAMPLE_LIMIT = 600;
+/** 弹幕采样上限（与设置默认值同源）：超长视频弹幕可达数万条，按时间均匀采样控制提示词体积 */
+export const DANMAKU_SAMPLE_LIMIT = DEFAULT_SETTINGS.danmakuSampleLimit;
 /** 采样条数设置项的合法范围（与设置页校验、迁移钳制保持一致） */
 export const DANMAKU_SAMPLE_MIN = 50;
 export const DANMAKU_SAMPLE_MAX = 2000;

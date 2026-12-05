@@ -135,4 +135,49 @@ describe('withRetry', () => {
 			withRetry(async () => 'ok', { maxAttempts: 0, baseDelayMs: 1, shouldRetry: () => true }),
 		).resolves.toBe('ok');
 	});
+	it('退避等待期间取消：立即以 CancelledError 结束，不再重试', async () => {
+		const controller = new AbortController();
+		let calls = 0;
+		const started = Date.now();
+		const pending = withRetry(
+			async () => {
+				calls++;
+				throw new Error('transient');
+			},
+			// 退避长达 60 秒：不响应取消的话，测试会一直挂着
+			{ maxAttempts: 3, baseDelayMs: 60_000, shouldRetry: () => true, signal: controller.signal },
+		);
+		window.setTimeout(() => controller.abort(), 5);
+		await expect(pending).rejects.toThrow(CancelledError);
+		expect(calls).toBe(1);
+		expect(Date.now() - started).toBeLessThan(30_000);
+	});
+	it('开始前已取消：不发起任何尝试', async () => {
+		const controller = new AbortController();
+		controller.abort();
+		let calls = 0;
+		await expect(
+			withRetry(
+				async () => {
+					calls++;
+					return 'x';
+				},
+				{ maxAttempts: 3, baseDelayMs: 1, shouldRetry: () => true, signal: controller.signal },
+			),
+		).rejects.toThrow(CancelledError);
+		expect(calls).toBe(0);
+	});
+	it('未取消时 signal 不影响正常的退避重试', async () => {
+		let calls = 0;
+		await expect(
+			withRetry(
+				async () => {
+					calls++;
+					throw new Error('transient');
+				},
+				{ maxAttempts: 2, baseDelayMs: 1, shouldRetry: () => true, signal: new AbortController().signal },
+			),
+		).rejects.toThrow('transient');
+		expect(calls).toBe(2);
+	});
 });

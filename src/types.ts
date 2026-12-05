@@ -1,6 +1,9 @@
 import type { Locale } from './i18n/locale';
 
-/** 文件冲突策略：追加时间戳 / 覆盖 / 询问 */
+/**
+ * 文件冲突策略：检测到同视频已有总结时的处理方式。
+ * overwrite 直接更新最新一份；ask 弹窗选择更新 / 另存 / 取消；timestamp 不询问，直接另存为新文件。
+ */
 export type ConflictStrategy = 'timestamp' | 'overwrite' | 'ask';
 
 /** 原始字幕保存方式：不保存 / 笔记末尾折叠附录 / 输出目录伴生 .md 文件 */
@@ -196,6 +199,8 @@ export interface VideoPage {
 	cid: number;
 	/** 分P标题 */
 	title: string;
+	/** 该分P的时长（秒）；接口未返回时为 0 */
+	duration: number;
 }
 
 /** Bilibili 视频元数据（手动转写模式下为合成元数据，source 为 manual） */
@@ -263,7 +268,8 @@ export const DEFAULT_SETTINGS: AiSummarySettings = {
 	summaryLanguage: '中文',
 	subtitleLangPrefs: 'zh-CN, ai-zh, en',
 	writeFrontmatter: true,
-	conflictStrategy: 'timestamp',
+	// 默认「询问」：检测到同视频已有总结时弹窗选择更新或另存（与拆分策略语义之前的表现一致）
+	conflictStrategy: 'ask',
 	transcriptSaveMode: 'off',
 	autoSave: true,
 	openNoteAfterSave: true,

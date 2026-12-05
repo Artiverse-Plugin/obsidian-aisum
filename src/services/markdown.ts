@@ -20,6 +20,25 @@ export type ConflictChoice = 'overwrite' | 'timestamp' | 'cancel';
 /** 检测到同视频已有总结时的选择：更新最新一份 / 另存为新文件 / 取消 */
 export type ExistingSummaryChoice = 'update' | 'new' | 'cancel';
 
+/** 伴生字幕文件的文件名后缀与 frontmatter 标记键 */
+const TRANSCRIPT_SUFFIX = '-transcript.md';
+const TRANSCRIPT_MARKER = 'transcript';
+
+/**
+ * 是否为「伴生字幕文件」。伴生文件与总结笔记带相同的 bvid，但不是总结：
+ * 不参与「已有总结」检索（否则「更新最新一份」会写进字幕文件），也不进入历史面板。
+ * 新文件带 `transcript: true` 标记；0.3.0 及更早写出的伴生文件没有标记，按文件名后缀识别——
+ * 总结笔记带 `ai_generated: true`，标题恰好以 -transcript 结尾也不会被误伤。
+ */
+export function isTranscriptCompanion(
+	file: TFile,
+	frontmatter: Record<string, unknown> | null | undefined,
+): boolean {
+	if (!frontmatter) return false;
+	if (frontmatter.transcript === true) return true;
+	return frontmatter.ai_generated !== true && file.name.endsWith(TRANSCRIPT_SUFFIX);
+}
+
 export interface SaveOptions {
 	/** 检测到同视频已有总结时的交互：参数为最新一份的路径与总数；未提供时按策略静默处理 */
 	resolveExistingSummary?: (latestPath: string, count: number) => Promise<ExistingSummaryChoice>;
@@ -294,19 +313,22 @@ export function matchExistingSummaryNames(names: string[], base: string): string
  * 查找同视频已有总结，按最后修改时间降序（最新在前）。
  * 主检索：metadataCache 按 frontmatter bvid 全 vault 匹配（逐文件读缓存索引，无磁盘读取）；
  * 兜底：输出目录内按文件名匹配（覆盖无 frontmatter 的旧笔记）。
+ * 伴生字幕文件与总结笔记带相同的 bvid，两路检索都会排除。
  */
 async function findExistingSummaries(app: App, meta: VideoMeta, dir: string, base: string): Promise<TFile[]> {
 	const byPath = new Map<string, TFile>();
 	for (const file of app.vault.getMarkdownFiles()) {
-		if (app.metadataCache.getFileCache(file)?.frontmatter?.bvid !== meta.bvid) continue;
+		const frontmatter = app.metadataCache.getFileCache(file)?.frontmatter;
+		if (frontmatter?.bvid !== meta.bvid) continue;
+		if (isTranscriptCompanion(file, frontmatter)) continue;
 		byPath.set(file.path, file);
 	}
 	const folder = dir ? app.vault.getAbstractFileByPath(normalizePath(dir)) : app.vault.getRoot();
 	if (folder instanceof TFolder) {
 		for (const child of folder.children) {
-			if (child instanceof TFile && matchExistingSummaryNames([child.name], base).length > 0) {
-				byPath.set(child.path, child);
-			}
+			if (!(child instanceof TFile) || matchExistingSummaryNames([child.name], base).length === 0) continue;
+			if (isTranscriptCompanion(child, app.metadataCache.getFileCache(child)?.frontmatter)) continue;
+			byPath.set(child.path, child);
 		}
 	}
 	const files = [...byPath.values()];
@@ -317,7 +339,8 @@ async function findExistingSummaries(app: App, meta: VideoMeta, dir: string, bas
 /**
  * 保存总结到 Vault。
  * - 目录不存在时逐级创建
- * - 检测到同视频已有总结时：覆盖策略直接更新最新一份；提供 resolveExistingSummary 时询问更新/另存
+ * - 检测到同视频已有总结时按冲突策略处理：覆盖 = 直接更新最新一份；询问 = 交由 resolveExistingSummary 决定；
+ *   追加时间戳 = 不询问，直接另存为新文件
  * - 新建路径的同名冲突：覆盖 / 追加时间戳（时间戳仍冲突时追加序号，绝不静默覆盖）
  * - 返回 null 表示用户选择取消
  */
@@ -342,9 +365,10 @@ export async function saveSummaryToFile(
 		let choice: ExistingSummaryChoice;
 		if (settings.conflictStrategy === 'overwrite') {
 			choice = 'update';
-		} else if (options.resolveExistingSummary) {
+		} else if (settings.conflictStrategy === 'ask' && options.resolveExistingSummary) {
 			choice = await options.resolveExistingSummary(normalizePath(newest.path), existingFiles.length);
 		} else {
+			// 追加时间戳（或「询问」但没有可用的询问入口）：不覆盖已有笔记，另存为新文件
 			choice = 'new';
 		}
 		if (choice === 'cancel') return null;
@@ -426,17 +450,28 @@ function buildPreserve(app: App, target: TFile): MarkdownPreserve {
 	};
 }
 
-/** 保存 Anki 导入用 CSV（与总结同目录、同文件名主体；同名直接覆盖——CSV 为可再生成的派生数据） */
+/**
+ * 保存 Anki 导入用 CSV（与总结同目录、同文件名主体；同名直接覆盖——CSV 为可再生成的派生数据）。
+ * notePath 为总结笔记的路径：提供时 CSV 跟随该笔记。输出目录或文件名模板含日期变量时，
+ * 按导出时刻重新解析会落到别的目录或名字，与笔记对不上；未提供（笔记尚未保存）时按当前设置推导。
+ */
 export async function saveAnkiCsv(
 	app: App,
 	settings: AiSummarySettings,
 	meta: VideoMeta,
 	csv: string,
+	notePath?: string,
 ): Promise<string> {
-	const dir = resolveOutputDir(settings.outputDir);
-	await ensureFolder(app, dir);
-	const base = buildBaseName(meta, settings.fileNameTemplate);
-	const path = dir ? `${normalizePath(dir)}/${base}-anki.csv` : `${base}-anki.csv`;
+	let path: string;
+	if (notePath) {
+		// 笔记已存在，其目录无需创建；去掉 .md 扩展名后接 -anki.csv
+		path = `${notePath.slice(0, -3)}-anki.csv`;
+	} else {
+		const dir = resolveOutputDir(settings.outputDir);
+		await ensureFolder(app, dir);
+		const base = buildBaseName(meta, settings.fileNameTemplate);
+		path = dir ? `${normalizePath(dir)}/${base}-anki.csv` : `${base}-anki.csv`;
+	}
 	const existing = app.vault.getAbstractFileByPath(path);
 	if (existing instanceof TFile) {
 		await app.vault.modify(existing, csv);
@@ -455,6 +490,8 @@ export function buildTranscriptMarkdown(meta: VideoMeta, transcript: string): st
 		...(meta.bvid ? [`bvid: "${escapeYaml(meta.bvid)}"`] : []),
 		`url: "${escapeYaml(meta.url)}"`,
 		`created: "${escapeYaml(formatDateTime(new Date()))}"`,
+		// 伴生文件标记：已有总结检索与历史面板据此排除本文件
+		`${TRANSCRIPT_MARKER}: true`,
 		'---',
 		'',
 		`# ${meta.title} - ${t('transcriptFileTitleSuffix')}`,
@@ -474,7 +511,7 @@ export async function saveTranscriptFile(
 	const dir = resolveOutputDir(settings.outputDir);
 	await ensureFolder(app, dir);
 	const base = buildBaseName(meta, settings.fileNameTemplate);
-	const path = dir ? `${normalizePath(dir)}/${base}-transcript.md` : `${base}-transcript.md`;
+	const path = dir ? `${normalizePath(dir)}/${base}${TRANSCRIPT_SUFFIX}` : `${base}${TRANSCRIPT_SUFFIX}`;
 	const existing = app.vault.getAbstractFileByPath(path);
 	const content = buildTranscriptMarkdown(meta, transcript);
 	if (existing instanceof TFile) {

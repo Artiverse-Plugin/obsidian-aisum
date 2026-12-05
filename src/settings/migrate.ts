@@ -3,10 +3,12 @@ import { resolveDanmakuSampleLimit } from '../services/danmaku';
 import { resolveDistillConcurrency } from '../services/llm';
 import { DEFAULT_SETTINGS } from '../types';
 import { ACCENT_COLORS } from '../types';
-import type { AiSummarySettings, PromptPreset, ProviderProfile, TranscriptSaveMode } from '../types';
+import type { AiSummarySettings, ConflictStrategy, PromptPreset, ProviderProfile, TranscriptSaveMode } from '../types';
 
 /** transcriptSaveMode 的合法取值；存储中出现未知值时回退为默认 */
 const TRANSCRIPT_MODES: readonly TranscriptSaveMode[] = ['off', 'appendix', 'file'];
+/** conflictStrategy 的合法取值；存储中出现未知值时回退为默认 */
+const CONFLICT_STRATEGIES: readonly ConflictStrategy[] = ['timestamp', 'overwrite', 'ask'];
 
 /**
  * 迁移旧版本设置数据到当前结构，并在每次加载时强制执行结构不变量。
@@ -14,12 +16,21 @@ const TRANSCRIPT_MODES: readonly TranscriptSaveMode[] = ['off', 'appendix', 'fil
  * - v3 → v4：API 配置迁入 Provider 档案（providers/activeProvider）
  * - v4 → v5：提示词迁入预设（promptPresets/activePromptPreset），新增批量并发度
  * - v5 → v6：采样参数（temperature/maxTokens/timeoutSeconds）迁入档案并镜像
- * - v6 之后新增的设置项均为「默认值兜底 + 取值规范化」，无需递增数据版本
+ * - v6 → v7：冲突策略「追加时间戳」与「询问」拆分语义——此前两者都会弹出更新询问，
+ *   旧数据中的 timestamp 迁移为 ask，保持升级前的行为；此后用户可自行改选「追加时间戳」（不询问直接另存）
+ * - v7 之后新增的设置项均为「默认值兜底 + 取值规范化」，无需递增数据版本
  * - 数值字段规范化，修复旧版本可能保存的非法值
  */
 export function migrateSettings(stored: Record<string, unknown>, fromVersion: number): AiSummarySettings {
-	void fromVersion;
 	const settings: AiSummarySettings = { ...DEFAULT_SETTINGS, ...stored };
+	// v6 → v7：见上方说明。v7 起保存的 timestamp 是用户的明确选择，保持不变
+	if (fromVersion < 7 && settings.conflictStrategy === 'timestamp') {
+		settings.conflictStrategy = 'ask';
+	}
+	// 冲突策略：未知值回退为默认
+	if (!(CONFLICT_STRATEGIES as readonly string[]).includes(settings.conflictStrategy)) {
+		settings.conflictStrategy = DEFAULT_SETTINGS.conflictStrategy;
+	}
 	// 数值字段规范化
 	if (!Number.isFinite(settings.temperature)) settings.temperature = DEFAULT_SETTINGS.temperature;
 	settings.temperature = Math.min(2, Math.max(0, settings.temperature));

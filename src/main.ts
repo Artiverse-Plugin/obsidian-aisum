@@ -12,8 +12,8 @@ import type { AiSummarySettings } from './types';
 /** 设置保存防抖间隔（毫秒）：合并设置页连续输入产生的多次磁盘写入 */
 const SETTINGS_SAVE_DEBOUNCE_MS = 500;
 
-/** 当前设置数据版本；数据结构不兼容变更时递增并在 migrateSettings 中补充迁移逻辑 */
-const SETTINGS_DATA_VERSION = 6;
+/** 当前设置数据版本；数据结构不兼容变更时递增并在 migrateSettings 中补充迁移逻辑（v7：冲突策略语义拆分） */
+const SETTINGS_DATA_VERSION = 7;
 
 export default class AiSummaryPlugin extends Plugin {
 	settings: AiSummarySettings = { ...DEFAULT_SETTINGS };

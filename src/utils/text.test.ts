@@ -129,6 +129,28 @@ describe('linkifyTimestamps', () => {
 	it('已带其他前缀的行保持原样', () => {
 		expect(linkifyTimestamps('引用：01:20 出现', url, 600)).toBe('引用：01:20 出现');
 	});
+	it('围栏代码块内的行不转换，围栏外照常转换', () => {
+		const text = ['## 章节', '- 01:20 要点', '```text', '12:30 代码里的时间', '```', '- 02:00 之后'].join('\n');
+		expect(linkifyTimestamps(text, url, 600)).toBe(
+			[
+				'## 章节',
+				'- [01:20](https://www.bilibili.com/video/BV1abcDEFghi/?t=80) 要点',
+				'```text',
+				'12:30 代码里的时间',
+				'```',
+				'- [02:00](https://www.bilibili.com/video/BV1abcDEFghi/?t=120) 之后',
+			].join('\n'),
+		);
+		// 波浪线围栏同理；更长的闭合围栏也能闭合
+		expect(linkifyTimestamps('~~~\n03:00 代码\n~~~~\n- 03:00 外', url, 600)).toBe(
+			['~~~', '03:00 代码', '~~~~', '- [03:00](https://www.bilibili.com/video/BV1abcDEFghi/?t=180) 外'].join('\n'),
+		);
+	});
+	it('视频链接已带查询参数（分P链接）时以 & 连接跳转时间', () => {
+		expect(linkifyTimestamps('- 01:20 要点', 'https://www.bilibili.com/video/BV1abcDEFghi/?p=2', 600)).toBe(
+			'- [01:20](https://www.bilibili.com/video/BV1abcDEFghi/?p=2&t=80) 要点',
+		);
+	});
 });
 
 describe('formatShortDateTime', () => {

@@ -1,4 +1,5 @@
 import { TFile, type App } from 'obsidian';
+import { isTranscriptCompanion } from './markdown';
 
 /** vault 派生的历史条目（来自笔记 frontmatter，跨会话可用） */
 export interface HistoryEntry {
@@ -12,6 +13,7 @@ export interface HistoryEntry {
 /**
  * 从 vault 派生最近总结历史：读取 frontmatter `source: "bilibili"` 且含 `bvid` 的笔记，
  * 按文件修改时间降序。全部命中 metadataCache 索引，无磁盘读取。
+ * 伴生字幕文件与总结笔记带相同的 source 与 bvid，不计入历史。
  */
 export async function getRecentSummaries(app: App, limit: number): Promise<HistoryEntry[]> {
 	const entries: HistoryEntry[] = [];
@@ -21,6 +23,7 @@ export async function getRecentSummaries(app: App, limit: number): Promise<Histo
 		if (!frontmatter || frontmatter.source !== 'bilibili') continue;
 		const bvid = typeof frontmatter.bvid === 'string' ? frontmatter.bvid : '';
 		if (!bvid) continue;
+		if (isTranscriptCompanion(file, frontmatter)) continue;
 		const title =
 			typeof frontmatter.title === 'string' && frontmatter.title.trim()
 				? frontmatter.title.trim()

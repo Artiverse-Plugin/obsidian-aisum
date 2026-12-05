@@ -11,9 +11,11 @@ import {
 	parsePageParam,
 	pickSubtitleTrack,
 	toVideoMeta,
+	videoUrlForPage,
+	withPageMeta,
 } from './bilibili';
 import type { VideoResource } from './bilibili';
-import type { SubtitleTrack } from '../types';
+import type { SubtitleTrack, VideoMeta, VideoPage } from '../types';
 
 function track(lan: string, isAi = false): SubtitleTrack {
 	return { lan, lanDoc: lan, url: `https://example.com/${lan}.json`, isAi };
@@ -78,9 +80,11 @@ describe('applyRequestedPage', () => {
 			bvid: 'BV1abcDEFghi',
 			title: '标题',
 			cid: 42,
+			duration: 600,
 			pages: [
-				{ cid: 42, page: 1, part: '第一P' },
-				{ cid: 99, page: 2, part: '第二P' },
+				{ cid: 42, page: 1, part: '第一P', duration: 300 },
+				{ cid: 99, page: 2, part: '第二P', duration: 200 },
+				// 接口未返回时长的分P：时长为 0
 				{ cid: 55, page: 3, part: '第三P' },
 			],
 		};
@@ -88,13 +92,24 @@ describe('applyRequestedPage', () => {
 		if (!resource) throw new Error('fixture 解析失败');
 		return resource;
 	}
-	it('未提供分P参数时保持主 cid', () => {
+	it('未提供分P参数时保持主 cid，链接不带分P参数', () => {
 		expect(applyRequestedPage(multiPageResource()).cid).toBe(42);
-		expect(applyRequestedPage(multiPageResource(), undefined).cid).toBe(42);
+		const resource = applyRequestedPage(multiPageResource(), undefined);
+		expect(resource.cid).toBe(42);
+		expect(resource.meta.url).toBe('https://www.bilibili.com/video/BV1abcDEFghi/');
 	});
-	it('指定分P时切换到对应 cid', () => {
-		expect(applyRequestedPage(multiPageResource(), 3).cid).toBe(55);
-		expect(applyRequestedPage(multiPageResource(), 1).cid).toBe(42);
+	it('指定分P时切换到对应 cid，链接随分P；整视频时长不变', () => {
+		const third = applyRequestedPage(multiPageResource(), 3);
+		expect(third.cid).toBe(55);
+		expect(third.pages.find((page) => page.cid === 55)?.duration).toBe(0);
+		// P2 及以后带 ?p=N：时间戳跳转链接与笔记链接落到被总结的分P
+		expect(applyRequestedPage(multiPageResource(), 2).meta.url).toBe(
+			'https://www.bilibili.com/video/BV1abcDEFghi/?p=2',
+		);
+		// P1 保持不带参数的原链接；meta.duration 始终是整视频时长
+		const first = applyRequestedPage(multiPageResource(), 1);
+		expect(first.meta.url).toBe('https://www.bilibili.com/video/BV1abcDEFghi/');
+		expect(first.meta.duration).toBe(600);
 	});
 	it('分P不存在时抛出明确错误（不静默回退 P1）', () => {
 		expect(() => applyRequestedPage(multiPageResource(), 5)).toThrow(/P5/);
@@ -106,6 +121,35 @@ describe('applyRequestedPage', () => {
 		const single = toVideoMeta({ title: 'T', cid: 7 }, 'BV1abcDEFghi');
 		if (!single) throw new Error('fixture 解析失败');
 		expect(() => applyRequestedPage(single, 2)).toThrow(/P2/);
+	});
+});
+
+describe('withPageMeta / videoUrlForPage', () => {
+	const base: VideoMeta = {
+		bvid: 'BV1abcDEFghi',
+		title: '标题',
+		author: 'UP 主',
+		publishDate: 0,
+		duration: 600,
+		desc: '',
+		cover: '',
+		url: videoUrlForPage('BV1abcDEFghi', 1),
+		source: 'bilibili',
+	};
+	it('P2 及以后链接带 ?p=N；P1 恢复为不带参数的原链接；其余字段不变', () => {
+		const second: VideoPage = { cid: 99, page: 2, title: '第二P', duration: 200 };
+		const adjusted = withPageMeta(base, second);
+		expect(adjusted.url).toBe('https://www.bilibili.com/video/BV1abcDEFghi/?p=2');
+		expect({ ...adjusted, url: base.url }).toEqual(base);
+		// 可对已调整过的元数据重复调用（页面内来回切换分P）
+		const first: VideoPage = { cid: 42, page: 1, title: '第一P', duration: 300 };
+		expect(withPageMeta(adjusted, first).url).toBe('https://www.bilibili.com/video/BV1abcDEFghi/');
+	});
+	it('没有 BV 号（手动转写）或没有分P时保持原链接', () => {
+		const manual: VideoMeta = { ...base, bvid: '', url: 'https://example.com/x', source: 'manual' };
+		const page: VideoPage = { cid: 1, page: 2, title: 't', duration: 1 };
+		expect(withPageMeta(manual, page).url).toBe('https://example.com/x');
+		expect(withPageMeta(base, undefined)).toBe(base);
 	});
 });
 
@@ -186,13 +230,27 @@ describe('toVideoMeta', () => {
 			'BV1abcDEFghi',
 		);
 		expect(resource?.pages).toEqual([
-			{ cid: 42, page: 1, title: '第一P' },
-			{ cid: 99, page: 2, title: '第二P' },
+			{ cid: 42, page: 1, title: '第一P', duration: 0 },
+			{ cid: 99, page: 2, title: '第二P', duration: 0 },
 		]);
+	});
+	it('分P列表带各自的时长；无 pages 字段时单分P 的时长取整视频时长', () => {
+		const resource = toVideoMeta(
+			{
+				...raw,
+				pages: [
+					{ cid: 42, page: 1, part: '第一P', duration: 300 },
+					{ cid: 99, page: 2, part: '第二P', duration: 315 },
+				],
+			},
+			'BV1abcDEFghi',
+		);
+		expect(resource?.pages.map((page) => page.duration)).toEqual([300, 315]);
+		expect(toVideoMeta(raw, 'BV1abcDEFghi')?.pages).toEqual([{ cid: 42, page: 1, title: '标题', duration: 615 }]);
 	});
 	it('无 pages 字段时回退为单分P', () => {
 		const resource = toVideoMeta({ title: 'T', cid: 7 }, 'BV1abcDEFghi');
-		expect(resource?.pages).toEqual([{ cid: 7, page: 1, title: 'T' }]);
+		expect(resource?.pages).toEqual([{ cid: 7, page: 1, title: 'T', duration: 0 }]);
 	});
 	it('缺省字段有合理回退', () => {
 		const resource = toVideoMeta({ title: 'T', cid: 1 }, 'BV1abcDEFghi');
@@ -214,6 +272,18 @@ describe('parseBatchInputs', () => {
 			'https://b23.tv/abc123',
 			'https://b23.tv/xyz789',
 		]);
+	});
+	it('提取 av 号（大小写不敏感，归一为小写），排在 BV 号与短链之后', () => {
+		expect(parseBatchInputs('av170001 与 AV170002')).toEqual(['av170001', 'av170002']);
+		expect(parseBatchInputs('av170001 https://www.bilibili.com/video/av170002/ BV1abcDEFghi')).toEqual([
+			'BV1abcDEFghi',
+			'av170001',
+			'av170002',
+		]);
+	});
+	it('短链里内嵌的 av 号只按短链处理；普通单词里的 av 不误匹配', () => {
+		expect(parseBatchInputs('https://b23.tv/av170001')).toEqual(['https://b23.tv/av170001']);
+		expect(parseBatchInputs('java8 和 AV170001')).toEqual(['av170001']);
 	});
 	it('无匹配时原样返回单个输入', () => {
 		expect(parseBatchInputs('随便一段文字')).toEqual(['随便一段文字']);

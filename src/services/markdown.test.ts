@@ -1,15 +1,20 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
 	buildBaseName,
 	buildMarkdown,
 	buildTranscriptMarkdown,
 	extractTranscriptAppendix,
+	isTranscriptCompanion,
 	matchExistingSummaryNames,
 	resolveOutputDir,
 	resolveSummaryTags,
+	saveAnkiCsv,
+	saveSummaryToFile,
 } from './markdown';
+import type { ExistingSummaryChoice } from './markdown';
+import { createStubApp } from '../test/mocks/app';
 import { DEFAULT_FILE_NAME_TEMPLATE, DEFAULT_SETTINGS } from '../types';
-import type { AiSummarySettings, VideoMeta } from '../types';
+import type { AiSummarySettings, SummaryResult, VideoMeta } from '../types';
 
 const meta: VideoMeta = {
 	bvid: 'BV1abcDEFghi',
@@ -192,12 +197,251 @@ function buildTranscriptAppendixText(): string {
 }
 
 describe('buildTranscriptMarkdown', () => {
-	it('生成带最小 frontmatter 的伴生字幕文件', () => {
+	it('生成带最小 frontmatter 与伴生文件标记的伴生字幕文件', () => {
 		const md = buildTranscriptMarkdown(meta, '[00:00] 第一句\n');
 		expect(md).toContain('title: "测试视频 - 字幕"');
 		expect(md).toContain('bvid: "BV1abcDEFghi"');
+		expect(md).toContain('transcript: true');
 		expect(md).toContain('# 测试视频 - 字幕');
 		expect(md).toContain('[00:00] 第一句');
+	});
+});
+
+describe('saveSummaryToFile', () => {
+	const notePath = 'AI总结/BV1abcDEFghi-测试视频.md';
+	const companionPath = 'AI总结/BV1abcDEFghi-测试视频-transcript.md';
+
+	function result(summary = '## 一句话摘要\n新正文'): SummaryResult {
+		return {
+			meta,
+			subtitle: { text: '[00:00] 第一句', trackLan: 'zh-CN', trackDoc: '中文（中国）', lineCount: 1 },
+			summary,
+			notes: [],
+			usage: null,
+			chunkCount: 1,
+		};
+	}
+
+	/** 插件写出的「旧总结」笔记：带指定的 created 时间与自定义标签 */
+	function oldNote(extraTags: string[] = []): string {
+		return buildMarkdown(meta, '旧正文', settings, [], {
+			preserve: { created: '2025-01-01 00:00:00', extraTags },
+		});
+	}
+
+	const neverAsk = vi.fn(async (): Promise<ExistingSummaryChoice> => {
+		throw new Error('不应弹出询问');
+	});
+
+	it('首次保存：创建输出目录与笔记', async () => {
+		const app = createStubApp();
+		const outcome = await saveSummaryToFile(app.app, settings, result(), { resolveExistingSummary: neverAsk });
+		expect(outcome).toEqual({ path: notePath, action: 'created' });
+		expect(app.file(notePath)?.content).toContain('新正文');
+		expect(neverAsk).not.toHaveBeenCalled();
+	});
+
+	it('「询问」：同视频已有总结时弹出询问，选择更新则覆盖最新一份并保留 created 与旧标签', async () => {
+		const app = createStubApp([{ path: notePath, content: oldNote(['我的标签']) }]);
+		const ask = vi.fn(async (): Promise<ExistingSummaryChoice> => 'update');
+		const outcome = await saveSummaryToFile(
+			app.app,
+			{ ...settings, conflictStrategy: 'ask' },
+			result(),
+			{ resolveExistingSummary: ask },
+		);
+		expect(ask).toHaveBeenCalledWith(notePath, 1);
+		expect(outcome).toEqual({ path: notePath, action: 'overwritten' });
+		const content = app.file(notePath)?.content ?? '';
+		expect(content).toContain('新正文');
+		expect(content).not.toContain('旧正文');
+		expect(content).toContain('created: "2025-01-01 00:00:00"');
+		expect(content).toContain('#我的标签');
+	});
+
+	it('「询问」：取消返回 null，笔记保持原样', async () => {
+		const app = createStubApp([{ path: notePath, content: oldNote() }]);
+		const outcome = await saveSummaryToFile(
+			app.app,
+			{ ...settings, conflictStrategy: 'ask' },
+			result(),
+			{ resolveExistingSummary: async () => 'cancel' },
+		);
+		expect(outcome).toBeNull();
+		expect(app.file(notePath)?.content).toContain('旧正文');
+	});
+
+	it('「覆盖」：不询问，直接更新最新一份', async () => {
+		const app = createStubApp([{ path: notePath, content: oldNote() }]);
+		const outcome = await saveSummaryToFile(
+			app.app,
+			{ ...settings, conflictStrategy: 'overwrite' },
+			result(),
+			{ resolveExistingSummary: neverAsk },
+		);
+		expect(neverAsk).not.toHaveBeenCalled();
+		expect(outcome).toEqual({ path: notePath, action: 'overwritten' });
+		expect(app.file(notePath)?.content).toContain('新正文');
+	});
+
+	it('「追加时间戳」：不询问，直接另存为带时间戳的新文件，旧笔记保持原样', async () => {
+		const app = createStubApp([{ path: notePath, content: oldNote() }]);
+		const outcome = await saveSummaryToFile(
+			app.app,
+			{ ...settings, conflictStrategy: 'timestamp' },
+			result(),
+			{ resolveExistingSummary: neverAsk },
+		);
+		expect(neverAsk).not.toHaveBeenCalled();
+		expect(outcome?.action).toBe('created');
+		expect(outcome?.path).toMatch(/^AI总结\/BV1abcDEFghi-测试视频-\d{8}-\d{6}(-\d+)?\.md$/);
+		expect(app.file(outcome?.path ?? '')?.content).toContain('新正文');
+		expect(app.file(notePath)?.content).toContain('旧正文');
+	});
+
+	it('文件名模板变更后，仍按 frontmatter bvid 找到旧笔记并更新', async () => {
+		const legacyPath = 'AI总结/旧名字.md';
+		const app = createStubApp([{ path: legacyPath, content: oldNote() }]);
+		const outcome = await saveSummaryToFile(
+			app.app,
+			{ ...settings, conflictStrategy: 'overwrite' },
+			result(),
+			{ resolveExistingSummary: neverAsk },
+		);
+		expect(outcome).toEqual({ path: legacyPath, action: 'overwritten' });
+	});
+
+	it('伴生字幕文件不计入已有总结：更新落到总结笔记，而不是更新的 *-transcript.md', async () => {
+		// 0.3.0 写出的伴生文件没有标记：frontmatter 同样带 bvid，且比总结笔记更新（保存顺序在后）
+		const legacyApp = createStubApp([
+			{ path: notePath, content: oldNote() },
+			{ path: companionPath, content: legacyCompanionText() },
+		]);
+		const legacyOutcome = await saveSummaryToFile(
+			legacyApp.app,
+			{ ...settings, conflictStrategy: 'overwrite' },
+			result(),
+			{ resolveExistingSummary: neverAsk },
+		);
+		expect(legacyOutcome).toEqual({ path: notePath, action: 'overwritten' });
+		expect(legacyApp.file(notePath)?.content).toContain('新正文');
+		expect(legacyApp.file(companionPath)?.content).toContain('字幕正文');
+
+		// 新版写出的伴生文件带 transcript 标记，同样排除：「询问」策略下报给弹窗的只有总结笔记
+		const markedApp = createStubApp([
+			{ path: notePath, content: oldNote() },
+			{ path: companionPath, content: buildTranscriptMarkdown(meta, '[00:00] 字幕正文') },
+		]);
+		const ask = vi.fn(async (): Promise<ExistingSummaryChoice> => 'update');
+		const markedOutcome = await saveSummaryToFile(
+			markedApp.app,
+			{ ...settings, conflictStrategy: 'ask' },
+			result(),
+			{ resolveExistingSummary: ask },
+		);
+		expect(ask).toHaveBeenCalledWith(notePath, 1);
+		expect(markedOutcome).toEqual({ path: notePath, action: 'overwritten' });
+		expect(markedApp.file(companionPath)?.content).toContain('字幕正文');
+	});
+
+	it('标题以 -transcript 结尾的总结笔记（带 ai_generated）不会被当成伴生文件', async () => {
+		const titled: VideoMeta = { ...meta, title: 'Foo-transcript' };
+		const path = 'AI总结/BV1abcDEFghi-Foo-transcript.md';
+		const app = createStubApp([{ path, content: buildMarkdown(titled, '旧正文', settings) }]);
+		const outcome = await saveSummaryToFile(
+			app.app,
+			{ ...settings, conflictStrategy: 'overwrite' },
+			{ ...result(), meta: titled },
+			{ resolveExistingSummary: neverAsk },
+		);
+		expect(outcome).toEqual({ path, action: 'overwritten' });
+		expect(app.file(path)?.content).toContain('新正文');
+	});
+
+	it('输出目录路径被同名文件占用时报错', async () => {
+		const app = createStubApp([{ path: 'AI总结', content: '占用' }]);
+		await expect(
+			saveSummaryToFile(app.app, settings, result(), { resolveExistingSummary: neverAsk }),
+		).rejects.toThrow('被同名文件占用');
+	});
+
+	it('时间戳文件名在同一秒内冲突时追加序号', async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date(2026, 11, 5, 10, 20, 30));
+		try {
+			const stamp = 'BV1abcDEFghi-测试视频-20261205-102030';
+			const app = createStubApp([
+				{ path: notePath, content: oldNote() },
+				{ path: `AI总结/${stamp}.md`, content: '已存在' },
+			]);
+			const outcome = await saveSummaryToFile(
+				app.app,
+				{ ...settings, conflictStrategy: 'timestamp' },
+				result(),
+				{ resolveExistingSummary: neverAsk },
+			);
+			expect(outcome?.path).toBe(`AI总结/${stamp}-2.md`);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+});
+
+describe('isTranscriptCompanion', () => {
+	it('带 transcript 标记的是伴生文件；无标记的旧文件按文件名后缀识别；总结笔记与无 frontmatter 的文件不是', () => {
+		const app = createStubApp([
+			{ path: 'a/X-transcript.md', content: buildTranscriptMarkdown(meta, '字幕') },
+			{ path: 'a/Y-transcript.md', content: legacyCompanionText() },
+			{ path: 'a/Z-transcript.md', content: buildMarkdown({ ...meta, title: 'Z-transcript' }, '正文', settings) },
+			{ path: 'b/W-transcript.md', content: '# 没有 frontmatter' },
+			{ path: 'c/V.md', content: buildTranscriptMarkdown(meta, '字幕') },
+		]);
+		const isCompanion = (path: string): boolean => {
+			const file = app.file(path);
+			if (!file) throw new Error(`测试文件缺失：${path}`);
+			return isTranscriptCompanion(file, app.metadataCache.getFileCache(file)?.frontmatter);
+		};
+		expect(isCompanion('a/X-transcript.md')).toBe(true);
+		expect(isCompanion('a/Y-transcript.md')).toBe(true);
+		// 总结笔记带 ai_generated: true，即使标题恰好以 -transcript 结尾也不算
+		expect(isCompanion('a/Z-transcript.md')).toBe(false);
+		// 没有 frontmatter 的同名文件不算（伴生文件总是带 frontmatter）
+		expect(isCompanion('b/W-transcript.md')).toBe(false);
+		// 带标记的文件不看文件名
+		expect(isCompanion('c/V.md')).toBe(true);
+	});
+});
+
+/** 0.3.0 及更早写出的伴生字幕文件（没有 transcript 标记） */
+function legacyCompanionText(): string {
+	return buildTranscriptMarkdown(meta, '[00:00] 字幕正文').replace(/^transcript: true\n/m, '');
+}
+
+describe('saveAnkiCsv', () => {
+	const csv = '#separator:Pipe\n#html:false\n正面|背面\n';
+	it('提供笔记路径时 CSV 跟随笔记的目录与文件名', async () => {
+		const app = createStubApp([{ path: '归档/2026/自定义名字.md', content: '# 笔记' }]);
+		const path = await saveAnkiCsv(
+			app.app,
+			{ ...settings, outputDir: 'AI总结' },
+			meta,
+			csv,
+			'归档/2026/自定义名字.md',
+		);
+		expect(path).toBe('归档/2026/自定义名字-anki.csv');
+		expect(app.file(path)?.content).toBe(csv);
+	});
+	it('未提供笔记路径时按输出目录与文件名模板推导，并创建目录', async () => {
+		const app = createStubApp();
+		const path = await saveAnkiCsv(app.app, settings, meta, csv);
+		expect(path).toBe('AI总结/BV1abcDEFghi-测试视频-anki.csv');
+		expect(app.file(path)?.content).toBe(csv);
+	});
+	it('同名文件直接覆盖（CSV 为可衍生成的数据）', async () => {
+		const app = createStubApp([{ path: 'X-anki.csv', content: '旧内容' }]);
+		const path = await saveAnkiCsv(app.app, settings, meta, csv, 'X.md');
+		expect(path).toBe('X-anki.csv');
+		expect(app.file(path)?.content).toBe(csv);
 	});
 });
 

@@ -67,10 +67,32 @@ export function suggestedRetryDelay(error: unknown): number | undefined {
 	return undefined;
 }
 
+/** 等待退避延时；提供 signal 时，等待期间被取消则立即结束（用户取消不必等到退避走完） */
+function sleepUnlessCancelled(ms: number, signal?: AbortSignal): Promise<void> {
+	if (!signal) return sleep(ms);
+	return new Promise((resolve, reject) => {
+		let timer: number | undefined;
+		const onAbort = (): void => {
+			if (timer !== undefined) window.clearTimeout(timer);
+			reject(new CancelledError());
+		};
+		if (signal.aborted) {
+			onAbort();
+			return;
+		}
+		signal.addEventListener('abort', onAbort, { once: true });
+		timer = window.setTimeout(() => {
+			signal.removeEventListener('abort', onAbort);
+			resolve();
+		}, ms);
+	});
+}
+
 /**
  * 指数退避重试：shouldRetry(error) 为 true 且未达次数上限时，
  * 延时 base * 2^(n-1) + 随机抖动 后重试，避免并发重试踩踏；
  * 错误携带建议延迟（retryAfterMs）时取其与退避值的较大者。
+ * 提供 signal 时，每次尝试前与退避等待期间都会响应取消（立即以 CancelledError 结束）。
  */
 export async function withRetry<T>(
 	task: () => Promise<T>,
@@ -78,11 +100,13 @@ export async function withRetry<T>(
 		maxAttempts: number;
 		baseDelayMs: number;
 		shouldRetry: (error: unknown) => boolean;
+		signal?: AbortSignal;
 	},
 ): Promise<T> {
 	const maxAttempts = Math.max(1, Math.floor(options.maxAttempts));
 	let lastError: unknown;
 	for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+		throwIfCancelled(options.signal);
 		try {
 			return await task();
 		} catch (error) {
@@ -90,7 +114,7 @@ export async function withRetry<T>(
 			if (attempt >= maxAttempts || !options.shouldRetry(error)) throw error;
 			const backoff = Math.round(options.baseDelayMs * 2 ** (attempt - 1) + Math.random() * 250);
 			const suggested = suggestedRetryDelay(error);
-			await sleep(suggested !== undefined ? Math.max(backoff, suggested) : backoff);
+			await sleepUnlessCancelled(suggested !== undefined ? Math.max(backoff, suggested) : backoff, options.signal);
 		}
 	}
 	// maxAttempts 已钳制为 ≥1，循环内必然 return 或 throw，此行仅为类型完备

@@ -157,14 +157,9 @@ export const zh = {
 	profileNew: '新建档案',
 	profileDelete: '删除当前档案',
 	profileNewName: '档案',
-	defaultProfileName: '默认',
 	noticeProfileLast: '至少保留一个档案',
 
-	// 弹窗
-	conflictTitle: '文件已存在',
-	conflictPrompt: '目标文件已存在，选择保存方式：',
-	btnOverwriteSave: '覆盖保存',
-	btnTimestampSave: '追加时间戳保存',
+	// 弹窗（已有总结询问）
 	existingTitle: '发现已有总结',
 	existingPromptTemplate: '该视频已有 {{count}} 份总结，最新一份：',
 	existingOverwriteWarning: '更新将覆盖笔记正文（手写批注会被移除）；原 created 时间与旧标签会保留',
@@ -245,7 +240,8 @@ export const zh = {
 	settingsBaseUrl: 'API base URL',
 	settingsBaseUrlDesc: 'OpenAI 兼容接口地址，可填写任意兼容服务商的地址',
 	settingsApiKey: 'API 密钥',
-	settingsApiKeyDesc: '仅保存在本地 data.json，不会上传或在日志中输出',
+	settingsApiKeyDesc:
+		'仅保存在本地 data.json，除发送给你配置的 API 服务商外不会上传，也不写入日志。注意：开启 Obsidian Sync 等同步工具时，data.json 可能被同步到其他设备',
 	settingsApiKeyPlaceholder: '在此粘贴 API 密钥',
 	settingsModel: '模型',
 	settingsModelDesc: '模型名称，需与服务商提供的模型 ID 一致',
@@ -305,7 +301,8 @@ export const zh = {
 	settingsOpenAfterSave: '保存后打开笔记',
 	settingsOpenAfterSaveDesc: '保存成功后在新标签页打开笔记；批量总结期间始终不打开，避免刷出大量标签页',
 	settingsConflict: '文件冲突策略',
-	settingsConflictDesc: '目标文件已存在时的处理方式',
+	settingsConflictDesc:
+		'检测到同视频已有总结时：覆盖 = 直接更新最新一份；询问 = 弹窗选择更新或另存；追加时间戳 = 不询问，直接另存为新文件',
 	conflictOverwrite: '覆盖',
 	conflictTimestamp: '追加时间戳',
 	conflictAsk: '询问',
@@ -345,7 +342,7 @@ export const zh = {
 	settingsBilibili: 'Bilibili',
 	settingsCookie: 'Bilibili cookie（可选）',
 	settingsCookieDesc:
-		'粘贴浏览器请求头中的 cookie 字符串，用于获取 AI 字幕等需要登录态的内容；仅保存在本地，不配置也可使用',
+		'粘贴浏览器请求头中的 cookie 字符串，用于获取 AI 字幕等需要登录态的内容；仅保存在本地 data.json（开启同步工具时可能被同步），不配置也可使用',
 	settingsCookiePlaceholder: '粘贴浏览器中的 cookie 请求头内容',
 
 	// 输入校验

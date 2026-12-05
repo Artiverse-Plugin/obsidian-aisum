@@ -18,9 +18,9 @@ Paste a Bilibili video link or BV id and the plugin automatically fetches video 
 - Additional instructions: extra requirements appended after the prompt template (e.g. "keep it under 500 words", "compare in a table") without editing the template itself
 - Model list fetching: fetch available model IDs from the provider (`/models`) in one click; pick from a dropdown with manual input as fallback
 - Custom request parameters: a JSON object per API profile sent with every request (provider-specific parameters such as `thinking` or `top_p`); cannot override the model, messages, streaming or sampling parameters
-- Batch summarization: paste multiple links at once; they are processed sequentially or with adjustable concurrency (1-3), a queue panel shows per-item status and overall progress, failed items can retry individually or all at once, and you can cancel anytime. Notes saved during a batch are not opened automatically, avoiding a flood of tabs
+- Batch summarization: paste multiple links at once (BV ids, short links and `av` ids can be mixed); they are processed sequentially or with adjustable concurrency (1-3), a queue panel shows per-item status and overall progress, failed items can retry individually or all at once, and you can cancel anytime. Notes saved during a batch are not opened automatically, avoiding a flood of tabs
 - Automatic video metadata: title, author, publish date, duration, cover, etc.
-- Multi-part (multi-P) videos: when multiple parts are detected, switch parts in-page and re-summarize with one click; the `?p=N` parameter in the link selects that part automatically (a clear error is shown if the part does not exist)
+- Multi-part (multi-P) videos: when multiple parts are detected, switch parts in-page and re-summarize with one click; the `?p=N` parameter in the link selects that part automatically (a clear error is shown if the part does not exist); the note link and the timestamp jump links both point at the summarized part
 - Automatic subtitles (CC / AI subtitles) joined in chronological order as `[mm:ss] content` plain text; switch tracks in-page when multiple tracks exist
 - Long-subtitle chunking: key points distilled concurrently (concurrency adjustable, 1-5), then merged into the final summary to stay within model context; segments that still fail after retries are skipped and disclosed in the note
 - Streaming output: watch the summary as it is generated (falls back to a single response automatically if the provider doesn't support streaming; the connection is closed on streaming idle timeout; falls back to a single request when streaming is blocked by cross-origin policy)
@@ -33,20 +33,20 @@ Paste a Bilibili video link or BV id and the plugin automatically fetches video 
 - Danmaku-assisted summary (experimental, off by default): danmaku sampled evenly over time as supplementary viewer-reaction context; the sample size is adjustable (50-2000)
 - History: recent summaries derived from the vault (available across sessions); open a note or re-summarize with one click; the panel can be hidden
 - Structured Markdown output: one-line summary / key points / detailed summary / chapter notes / key concepts / quotes / action items
-- Timestamps in chapter notes are automatically converted into clickable video jump links (`?t=seconds`); can be turned off to keep plain-text timestamps
-- One-click Anki export: builds a Pipe-separated CSV from the "Key concepts" section (importable in Anki 2.1.55+); the section keywords are configurable (e.g. parse "Action items" instead)
+- Timestamps in chapter notes are automatically converted into clickable video jump links (`?t=seconds`); can be turned off to keep plain-text timestamps; timestamps inside code blocks are left alone
+- One-click Anki export: builds a Pipe-separated CSV from the "Key concepts" section (importable in Anki 2.1.55+); the section keywords are configurable (e.g. parse "Action items" instead); once the note is saved, the CSV is placed next to it with the same base name
 - Optional YAML frontmatter (title, source, BV id, author, publish date, duration, link, model, etc.) plus `pubdate` / `duration_seconds` numeric fields for Dataview sorting and aggregation
 - Optional cover image embedded under the note title
 - Summary page appearance: stage stepper, video info card with cover thumbnail, result card toolbar (copy / save / export Anki / edit transcript / open note), optional auto-copy to the clipboard; the accent color follows the Obsidian theme or a fixed hue, and narrow sidebars switch to a compact layout automatically
 - Custom note tags (empty = defaults based on the interface language); an English default prompt template is used when the interface language is English
-- Existing-summary detection: finds previous summaries for the same video vault-wide by BV id (not limited to the output folder); update the latest note — the original created time and old tags are preserved, and the overwrite semantics are stated in the dialog; "apply to all" during batch runs
+- Existing-summary detection: finds previous summaries for the same video vault-wide by BV id (not limited to the output folder); update the latest note — the original created time and old tags are preserved, and the overwrite semantics are stated in the dialog; "apply to all" during batch runs; companion transcript files are not counted as existing summaries
 - Quick-entry command: "Re-summarize the current note" (available for notes with a BV id, or manual notes with a "Raw transcript" appendix)
 - Safe file names (illegal character replacement, length limits, path-traversal protection); output folders created automatically
-- File conflict strategy: append timestamp / overwrite / ask
+- File conflict strategy (when an existing summary of the same video is found): Overwrite updates the latest note directly; Ask prompts you to update or save as new; Append timestamp saves a new file without asking
 - "Test API connection" one-click configuration check
 - Interface language switchable (中文 / English) with instant refresh of open summary views; external settings changes (e.g. Obsidian Sync) are re-read automatically
 - Quick entries: "Summarize Bilibili link from clipboard" command, and the `obsidian://bilibili-aisum?input=<link or BV id>` protocol URL (works with browser bookmarklets)
-- Clear errors on failure (no subtitles, login-required cookie, risk control, API changes, etc.) — it never fabricates content; transient network errors / rate limits / server faults are retried automatically
+- Clear errors on failure (no subtitles, login-required cookie, risk control, API changes, etc.) — it never fabricates content; transient network errors / rate limits / server faults are retried automatically, and cancelling works during retry waits too
 
 ## Installation
 
@@ -70,7 +70,7 @@ The settings tab contains the following options (stored in local `data.json`, wh
 | Interface language | `中文` (Chinese) | Wording of the settings and summary views; command names take full effect after restarting Obsidian |
 | API profile | `Default` | Maintain several "URL + key + model + sampling params" sets for quick switching; edits to the related fields only affect the active profile |
 | API base URL | `https://api.openai.com/v1` | Address of an OpenAI-compatible endpoint |
-| API key | empty | Masked in the UI; stored locally only |
+| API key | empty | Masked in the UI; stored in `data.json` (sync tools may carry this file away — see the privacy notes) |
 | Model | `gpt-4o-mini` | Must match the model ID provided by your provider |
 | Temperature | `0.3` | Sampling temperature, 0-2 |
 | Max tokens | `4096` | Max tokens per reply; 0 means no limit |
@@ -94,7 +94,7 @@ The settings tab contains the following options (stored in local `data.json`, wh
 | Note tags | empty | Comma-separated custom tags; empty = defaults based on the interface language (`ai-summary, bilibili, 视频笔记`) |
 | Auto save | on | Save to the vault automatically when the summary is ready |
 | Open note after save | on | Open the saved note in a new tab; always skipped during batch runs |
-| File conflict strategy | append timestamp | Overwrite / append timestamp / ask |
+| File conflict strategy | ask | When an existing summary of the same video is found: Overwrite updates the latest note directly; Ask prompts you to update or save as new; Append timestamp saves a new file without asking. In 0.3.0 and earlier, "append timestamp" also prompted; after upgrading that setting is migrated to "ask" and nothing changes in practice |
 | Batch concurrency | 1 | How many videos to process at once during batch summarization (1-3, sequential by default) |
 | History entries | 8 | Number of recent summaries shown in the history panel (1-50) |
 | Anki card sections | empty | Heading keywords (comma-separated) to parse Q/A cards from when exporting to Anki; empty = "Key concepts" |
@@ -108,7 +108,8 @@ The settings tab contains the following options (stored in local `data.json`, wh
 
 Privacy notes:
 
-- **The API key and Bilibili cookie are stored only in your vault's local `data.json`** — never logged and never committed (data.json is git-ignored).
+- **The API key and Bilibili cookie are stored in `data.json` inside your vault** (`.obsidian/plugins/bilibili-ai-summary/data.json`): the plugin never logs them and never uploads them anywhere except to the AI provider you configured (the key) and to Bilibili (the cookie). `data.json` is git-ignored and never committed.
+- **Beware of sync tools carrying this file away**: `data.json` lives in the `.obsidian` configuration folder. When Obsidian Sync's configuration sync or another sync tool (Git, Syncthing, …) is enabled, the key and cookie leave this device along with your configuration and reach your other devices or a remote. If that is not what you want, exclude this folder in the sync tool (Obsidian Sync excludes by folder only).
 - The plugin collects no telemetry.
 
 ## Usage
@@ -118,7 +119,7 @@ Privacy notes:
 3. Paste a Bilibili video link (e.g. `https://www.bilibili.com/video/BV1xx411c7mD?p=1`), a `b23.tv` short link or a plain BV id; paste multiple links at once for batch summarization; subtitle-less content can be summarized via the "Manual transcript" mode
 4. Click **Summarize**; the stage stepper lights up through parse → metadata → subtitles → summarize → save, and the status pill shows the current progress (long subtitles show segment progress). Click **Cancel** to abort anytime
 5. When finished, the page shows the video info card (cover thumbnail + part / subtitle-track switch bars) and the result card; for multi-part videos and multiple subtitle tracks, click a chip to re-summarize with the new part / track
-6. With auto save on, the note is written to the vault directly (if an existing summary for the same video is found, you are asked to update it or save as a new file); otherwise click **Save to vault** in the result card toolbar. Whether the note opens automatically follows the "Open note after save" setting (always skipped during batch runs)
+6. With auto save on, the note is written to the vault directly (with the default strategy, an existing summary for the same video triggers a prompt to update it or save as a new file; see "File conflict strategy" for all three behaviours); otherwise click **Save to vault** in the result card toolbar. Whether the note opens automatically follows the "Open note after save" setting (always skipped during batch runs)
 7. The toolbar also offers **Copy** (summary Markdown), **Export Anki** and **Edit transcript**, plus **Open note** once a note has been saved; the footer of the result card shows the generation notes and usage stats
 8. Click the gear button in the page header to open quick settings: switch API profile, prompt preset, danmaku and auto save in place, or jump to the full settings
 
@@ -218,6 +219,7 @@ src/
   services/markdown.ts     # Markdown assembly, vault-wide existing-summary detection, conflict strategy, transcript appendix/companion file, saving
   ui/ConfirmModal.ts       # Existing-summary prompt modal
   utils/                   # Text, fault-tolerant JSON, timeout/cancel/retry (incl. suggested delay) utilities
+  test/                    # Unit-test scaffolding: obsidian module stub, App stub (in-memory vault + frontmatter cache), test environment setup
 ```
 
 ## License

@@ -9,7 +9,9 @@ import {
 	fetchSubtitleTracks,
 	parsePageParam,
 	pickSubtitleTrack,
+	withPageMeta,
 } from '../services/bilibili';
+import type { VideoResource } from '../services/bilibili';
 import { fetchDanmaku, resolveDanmakuSampleLimit } from '../services/danmaku';
 import { summarizeVideo } from '../services/llm';
 import { getConfigError, toChatParams } from '../services/openai-client';
@@ -60,6 +62,28 @@ function statusLabel(stage: Exclude<SummaryStage, 'idle'>): string {
 	}
 }
 
+/**
+ * 一次总结任务的条目上下文：视频元数据、分P、字幕轨道、看点随具体条目显式传递。
+ * 不放在视图实例字段上——并发批量的多个条目共用实例字段会互相覆盖
+ * （例如弹幕请求等待期间，另一条目的看点会写进实例字段，被本条目的总结读走）。
+ */
+interface RunContext {
+	/** 视频元数据（多P视频已按分P调整链接，见 withPageMeta） */
+	meta: VideoMeta;
+	/** 当前总结的分P（单P视频与手动转写为 null） */
+	page: VideoPage | null;
+	tracks: SubtitleTrack[];
+	pages: VideoPage[];
+	/** 当前分P的 cid（元数据卡片高亮；手动转写为 null） */
+	activePageCid: number | null;
+	chapters: VideoChapter[];
+}
+
+/** 元信息卡片的条目标识：用于判断卡片当前展示的是否就是这个结果 */
+function metaCardKey(meta: VideoMeta, subtitle: SubtitleResult): string {
+	return `${meta.bvid}\n${meta.title}\n${meta.url}\n${subtitle.trackLan}`;
+}
+
 /** 流式预览的刷新间隔（毫秒）：避免每个增量都触发 DOM 更新 */
 const STREAM_RENDER_INTERVAL_MS = 200;
 
@@ -70,15 +94,21 @@ export class SummaryView extends ItemView {
 	private lastResult: SummaryResult | null = null;
 	/** 当前任务取消控制器；运行中点击“取消总结”时触发 */
 	private abortController: AbortController | null = null;
-	/** 最近一次获取的字幕轨道列表，供页面内切换 */
+	/**
+	 * 当前展示结果对应的字幕轨道 / 分P / 看点：随结果一起更新（见 summarizeAndFinish），供页面内切换使用。
+	 * 进行中条目的数据走 RunContext 显式传递，不写这些字段——并发批量的多个条目会互相覆盖
+	 */
 	private tracks: SubtitleTrack[] = [];
-	/** 最近一次获取的分P列表与当前分P（按 cid 标识） */
 	private pages: VideoPage[] = [];
 	private activePageCid: number | null = null;
-	/** 当前视频的弹幕采样文本（禁用或获取失败时为 null） */
-	private danmakuText: string | null = null;
-	/** 当前分P的视频看点（UP 主标注章节）；随获取更新，供「章节要点」对齐 */
 	private chapters: VideoChapter[] = [];
+	/** 当前展示结果所用的弹幕采样文本（未启用或获取失败为 null）：同一视频换字幕轨道时复用 */
+	private danmakuText: string | null = null;
+	/** 元信息卡片当前展示的条目标识：结果展示时若卡片已被其他条目替换（并发批量），按结果重绘 */
+	private renderedCardKey = '';
+	/** 预览渲染的串行化与「最新一次」标识：并发批量中多个条目几乎同时完成时，只渲染最新结果且两次渲染不交错 */
+	private previewSeq = 0;
+	private previewRender: Promise<void> = Promise.resolve();
 	/** 「编辑字幕」转入手动模式时的来源视频元数据；用户重新编辑转写文本后清空 */
 	private manualSourceMeta: VideoMeta | null = null;
 	/** 语言切换 / 设置变更注销句柄（视图关闭时注销） */
@@ -163,6 +193,11 @@ export class SummaryView extends ItemView {
 			: null;
 		const accent = this.plugin.settings.accentColor;
 		this.appliedAccent = accent;
+		// 外观的「已应用值」按当前设置同步：视图打开（或语言切换重建）时，页面的初始呈现才与设置一致
+		this.appliedShowCover = this.plugin.settings.showCover;
+		this.appliedShowHistory = this.plugin.settings.showHistory;
+		// DOM 重建后元信息卡片为空，之后由 showResult 按当前结果重绘
+		this.renderedCardKey = '';
 		this.dom = new SummaryDom(
 			this.contentEl,
 			{
@@ -314,15 +349,26 @@ export class SummaryView extends ItemView {
 		this.dom.setToolsEnabled(state);
 	}
 
-	private async renderPreview(): Promise<void> {
-		const result = this.lastResult;
-		if (!result) return;
-		this.dom.showResult(this.plugin.settings.model.trim());
-		this.dom.previewEl.empty();
-		const markdown = composeSummaryMarkdown(result.meta.title, result.summary);
-		await MarkdownRenderer.render(this.app, markdown, this.dom.previewEl, '', this);
-		this.dom.renderResultFoot(result);
-		this.syncResultTools();
+	/**
+	 * 渲染结果预览（元信息卡片由 renderMeta 单独负责）。
+	 * 多次请求串行执行且只渲染最新一次：并发批量中各条目几乎同时完成时，
+	 * 两次 Markdown 渲染不会交错混入同一预览区，预览始终对应 this.lastResult。
+	 */
+	private renderPreview(): Promise<void> {
+		const seq = ++this.previewSeq;
+		const task = this.previewRender.then(async () => {
+			const result = this.lastResult;
+			if (seq !== this.previewSeq || !result) return;
+			this.dom.showResult(this.plugin.settings.model.trim());
+			this.dom.previewEl.empty();
+			const markdown = composeSummaryMarkdown(result.meta.title, result.summary);
+			await MarkdownRenderer.render(this.app, markdown, this.dom.previewEl, '', this);
+			this.dom.renderResultFoot(result);
+			this.syncResultTools();
+		});
+		// 失败不阻断后续渲染请求；错误仍向调用方上抛
+		this.previewRender = task.catch(() => undefined);
+		return task;
 	}
 
 	/** 有结果时的完整展示：视频信息卡片 + 渲染预览 + 工具按钮 */
@@ -382,11 +428,10 @@ export class SummaryView extends ItemView {
 		// 新任务的起始状态：清空上次结果与队列，隐藏上一轮的元数据与预览
 		this.lastResult = null;
 		this.lastSavedPath = null;
-		this.danmakuText = null;
-		this.chapters = [];
 		this.existingSummaryPolicy = null;
 		this.isBatchRun = false;
 		this.queue.reset();
+		this.renderedCardKey = '';
 		this.dom.metaEl.hide();
 		this.dom.metaEl.empty();
 		this.dom.hideResult();
@@ -449,9 +494,10 @@ export class SummaryView extends ItemView {
 			trackDoc: t('manualTrackDoc'),
 			lineCount: transcript.split('\n').filter((line) => line.trim()).length,
 		};
+		const context: RunContext = { meta, page: null, tracks: [], pages: [], activePageCid: null, chapters: [] };
 		this.setStatus('summarize');
 		this.renderMeta(meta, subtitle, [], [], null);
-		await this.summarizeAndFinish(meta, subtitle, notes, signal);
+		await this.summarizeAndFinish(context, subtitle, null, notes, signal);
 	}
 
 	/** 单视频全流程；pageNumber 为输入 URL 中 ?p= 指定的分P */
@@ -465,13 +511,22 @@ export class SummaryView extends ItemView {
 			signal,
 			pageNumber,
 		);
-		this.tracks = tracks;
-		this.chapters = chapters;
-		this.pages = resource.pages;
-		this.activePageCid = resource.cid;
+		const context = this.contextForResource(resource, tracks, chapters);
 		this.renderMeta(resource.meta, subtitle, tracks, resource.pages, resource.cid);
-		await this.fetchDanmakuFor(resource.cid, notes, signal);
-		await this.summarizeAndFinish(resource.meta, subtitle, notes, signal);
+		const danmaku = await this.fetchDanmaku(resource.cid, notes, signal);
+		await this.summarizeAndFinish(context, subtitle, danmaku, notes, signal);
+	}
+
+	/** 由已获取的资源组装条目上下文（当前分P取 resource.cid 对应的那一项；单P视频同样有 P1） */
+	private contextForResource(resource: VideoResource, tracks: SubtitleTrack[], chapters: VideoChapter[]): RunContext {
+		return {
+			meta: resource.meta,
+			page: resource.pages.find((page) => page.cid === resource.cid) ?? null,
+			tracks,
+			pages: resource.pages,
+			activePageCid: resource.cid,
+			chapters,
+		};
 	}
 
 	/** 生效的批量并发度（设置钳制到 ≥1） */
@@ -532,15 +587,15 @@ export class SummaryView extends ItemView {
 			(stage) => this.setStatus(stage, progress),
 			signal,
 		);
-		this.tracks = tracks;
-		this.chapters = chapters;
-		this.pages = resource.pages;
-		this.activePageCid = resource.cid;
+		// 条目数据只放进本地上下文：并发批量中其他条目也在跑，写实例字段会互相覆盖
+		const context = this.contextForResource(resource, tracks, chapters);
 		this.queue.set(bvid, { title: resource.meta.title });
 		this.renderMeta(resource.meta, subtitle, tracks, resource.pages, resource.cid);
-		await this.fetchDanmakuFor(resource.cid, notes, signal);
+		const danmaku = await this.fetchDanmaku(resource.cid, notes, signal);
 		// 批量条目自动保存时不打开笔记，避免一次批量刷出大量标签页；保存路径记入队列条目供点击打开
-		const outcome = await this.summarizeAndFinish(resource.meta, subtitle, notes, signal, { openNote: false });
+		const outcome = await this.summarizeAndFinish(context, subtitle, danmaku, notes, signal, {
+			openNote: false,
+		});
 		if (outcome) {
 			this.queue.set(bvid, { notePath: outcome.path });
 		}
@@ -602,14 +657,16 @@ export class SummaryView extends ItemView {
 		void this.refreshHistory();
 	}
 
-	/** 按设置拉取弹幕采样；失败只追加提示，不中断总结流程 */
-	private async fetchDanmakuFor(cid: number, notes: string[], signal?: AbortSignal): Promise<void> {
+	/**
+	 * 按设置拉取弹幕采样；返回采样文本（未启用或获取失败为 null）。
+	 * 失败只追加提示，不中断总结流程。结果交给调用方的条目上下文，不写实例字段。
+	 */
+	private async fetchDanmaku(cid: number, notes: string[], signal?: AbortSignal): Promise<string | null> {
 		const settings = this.plugin.settings;
-		this.danmakuText = null;
-		if (!settings.includeDanmaku) return;
+		if (!settings.includeDanmaku) return null;
 		try {
 			this.setStatus('subtitle', t('statusDanmaku'));
-			this.danmakuText = await fetchDanmaku(
+			return await fetchDanmaku(
 				cid,
 				settings.bilibiliCookie,
 				signal,
@@ -618,6 +675,7 @@ export class SummaryView extends ItemView {
 		} catch (error) {
 			if (error instanceof CancelledError) throw error;
 			notes.push(t('danmakuFailedNote'));
+			return null;
 		}
 	}
 
@@ -628,6 +686,7 @@ export class SummaryView extends ItemView {
 		pages: VideoPage[],
 		activePageCid: number | null,
 	): void {
+		this.renderedCardKey = metaCardKey(meta, subtitle);
 		this.metaCard.render(meta, subtitle, tracks, pages, activePageCid, { showCover: this.appliedShowCover });
 	}
 
@@ -635,12 +694,14 @@ export class SummaryView extends ItemView {
 	private async switchPage(page: VideoPage): Promise<void> {
 		if (this.running || !this.lastResult) return;
 		if (page.cid === this.activePageCid) return;
-		const meta = this.lastResult.meta;
+		// 展示状态与结果同步更新（见 summarizeAndFinish）：这里的元数据与分P列表即当前结果对应的
+		const source = this.lastResult.meta;
+		const pages = this.pages;
 		const settings = this.plugin.settings;
 		const notes: string[] = [];
 		await this.runTask(async (signal) => {
 			this.setStatus('subtitle');
-			const { tracks, chapters } = await fetchSubtitleTracks(meta.bvid, page.cid, settings.bilibiliCookie, signal);
+			const { tracks, chapters } = await fetchSubtitleTracks(source.bvid, page.cid, settings.bilibiliCookie, signal);
 			if (tracks.length === 0) {
 				throw new BilibiliError(t('errPageNoSubtitle'));
 			}
@@ -648,13 +709,19 @@ export class SummaryView extends ItemView {
 			if (!picked) {
 				throw new BilibiliError(t('errTrackPick'));
 			}
-			this.tracks = tracks;
-			this.chapters = chapters;
-			this.activePageCid = page.cid;
 			const subtitle = await fetchSubtitleContent(picked, signal);
-			this.renderMeta(meta, subtitle, this.tracks, this.pages, this.activePageCid);
-			await this.fetchDanmakuFor(page.cid, notes, signal);
-			await this.summarizeAndFinish(meta, subtitle, notes, signal);
+			// 链接按新分P重建（落到该分P而不是 P1）；可对已调整过的元数据重复调用
+			const context: RunContext = {
+				meta: withPageMeta(source, page),
+				page,
+				tracks,
+				pages,
+				activePageCid: page.cid,
+				chapters,
+			};
+			this.renderMeta(context.meta, subtitle, tracks, pages, page.cid);
+			const danmaku = await this.fetchDanmaku(page.cid, notes, signal);
+			await this.summarizeAndFinish(context, subtitle, danmaku, notes, signal);
 		});
 	}
 
@@ -662,28 +729,41 @@ export class SummaryView extends ItemView {
 	private async switchTrack(track: SubtitleTrack): Promise<void> {
 		if (this.running || !this.lastResult) return;
 		if (track.lan === this.lastResult.subtitle.trackLan) return;
-		const meta = this.lastResult.meta;
+		// 轨道 / 分P / 看点取当前展示结果对应的那一份（随结果同步更新，与卡片上的切换条一致）
+		const context: RunContext = {
+			meta: this.lastResult.meta,
+			page: this.pages.find((page) => page.cid === this.activePageCid) ?? null,
+			tracks: this.tracks,
+			pages: this.pages,
+			activePageCid: this.activePageCid,
+			chapters: this.chapters,
+		};
 		const notes: string[] = [];
+		// 同一视频换轨道：复用当前展示结果已取到的弹幕采样，不重新请求
+		const danmaku = this.danmakuText;
 		await this.runTask(async (signal) => {
 			this.setStatus('subtitle');
 			const subtitle = await fetchSubtitleContent(track, signal);
-			this.renderMeta(meta, subtitle, this.tracks, this.pages, this.activePageCid);
-			await this.summarizeAndFinish(meta, subtitle, notes, signal);
+			this.renderMeta(context.meta, subtitle, context.tracks, context.pages, context.activePageCid);
+			await this.summarizeAndFinish(context, subtitle, danmaku, notes, signal);
 		});
 	}
 
 	/**
 	 * 总结阶段共用流程：生成（流式可选）→ 时间戳链接化（可选）→ 预览 → 状态 →（自动）保存 → 历史。
+	 * context 与 danmaku 属于本次总结的条目；展示状态（轨道 / 分P / 看点）随结果一起切换。
 	 * options.openNote 为 false 时（批量条目）自动保存不打开笔记。
 	 * 并发批量（并发度 >1）中不使用流式预览：多个任务的增量会互相交错混入同一预览区。
 	 */
 	private async summarizeAndFinish(
-		meta: VideoMeta,
+		context: RunContext,
 		subtitle: SubtitleResult,
+		danmaku: string | null,
 		notes: string[],
 		signal?: AbortSignal,
 		options?: { openNote?: boolean },
 	): Promise<SaveOutcome | null> {
+		const { meta, page } = context;
 		const settings = this.plugin.settings;
 		const useStreamPreview = settings.streamOutput && !(this.isBatchRun && this.effectiveConcurrency() > 1);
 		const outcome = await summarizeVideo(settings, meta, subtitle.text, {
@@ -697,8 +777,8 @@ export class SummaryView extends ItemView {
 			},
 			signal,
 			onDelta: useStreamPreview ? this.createStreamHandler() : undefined,
-			danmaku: this.danmakuText ?? undefined,
-			chapters: this.chapters,
+			danmaku: danmaku ?? undefined,
+			chapters: context.chapters,
 		});
 		if (outcome.chunked) {
 			notes.push(t('chunkedNote', { count: outcome.chunkCount }));
@@ -716,13 +796,16 @@ export class SummaryView extends ItemView {
 			);
 		}
 
+		// 时间戳跳转链接：超出被总结内容时长的时间戳不转换。多P视频按该分P自身的时长过滤，
+		// 接口未返回分P时长时退回整视频时长（meta.duration 始终是整视频时长）
+		const durationLimit = page && page.duration > 0 ? page.duration : meta.duration;
 		const result: SummaryResult = {
 			meta,
 			subtitle,
 			// 「时间戳跳转链接」关闭，或手动转写无视频链接时跳过时间戳链接化
 			summary:
 				meta.url && settings.linkTimestamps
-					? linkifyTimestamps(outcome.summary, meta.url, meta.duration)
+					? linkifyTimestamps(outcome.summary, meta.url, durationLimit)
 					: outcome.summary,
 			notes,
 			usage: outcome.usage,
@@ -730,6 +813,16 @@ export class SummaryView extends ItemView {
 		};
 		this.lastResult = result;
 		this.lastSavedPath = null;
+		// 展示状态随结果一起切换：轨道 / 分P 切换条、看点与弹幕都对应这一个条目。
+		// 并发批量中卡片此时可能显示其他条目——与结果不一致时按结果重绘，保证切换条属于结果所示的视频
+		this.tracks = context.tracks;
+		this.pages = context.pages;
+		this.activePageCid = context.activePageCid;
+		this.chapters = context.chapters;
+		this.danmakuText = danmaku;
+		if (this.renderedCardKey !== metaCardKey(meta, subtitle)) {
+			this.renderMeta(meta, subtitle, context.tracks, context.pages, context.activePageCid);
+		}
 		await this.renderPreview();
 		this.setStatus('success', t('statusDoneFull'));
 
@@ -803,7 +896,8 @@ export class SummaryView extends ItemView {
 				new Notice(t('noticeSaveCancelled'));
 				return null;
 			}
-			this.lastSavedPath = outcome.path;
+			// 「打开笔记」与 Anki 导出都以当前展示的结果为准：保存的是其他条目时（并发批量）不更新目标路径
+			if (result === this.lastResult) this.lastSavedPath = outcome.path;
 			this.setStatus('success', t('statusSavedTemplate', { path: outcome.path }));
 			new Notice(t('noticeSavedTemplate', { path: outcome.path }));
 			// 伴生字幕文件：设置为「伴生字幕文件」时随保存写入；失败不影响总结保存本身
@@ -894,7 +988,14 @@ export class SummaryView extends ItemView {
 				new Notice(t('noticeAnkiEmpty'));
 				return;
 			}
-			const path = await saveAnkiCsv(this.app, this.plugin.settings, this.lastResult.meta, buildAnkiCsv(cards));
+			// 笔记已保存时 CSV 跟随笔记的目录与文件名（输出目录或文件名模板含日期变量时，按导出时刻重新解析会对不上）
+			const path = await saveAnkiCsv(
+				this.app,
+				this.plugin.settings,
+				this.lastResult.meta,
+				buildAnkiCsv(cards),
+				this.lastSavedPath ?? undefined,
+			);
 			new Notice(t('noticeAnkiSaved', { path }));
 		} catch (error) {
 			new Notice(`${t('errAnkiPrefix')}${describeError(error)}`, 8000);

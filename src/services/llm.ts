@@ -1,9 +1,10 @@
 import { getLocale, t } from '../i18n';
-import type { AiSummarySettings, VideoChapter, VideoMeta } from '../types';
 import { DEFAULT_SETTINGS, DEFAULT_PROMPT_TEMPLATE_EN } from '../types';
+import type { AiSummarySettings, VideoChapter, VideoMeta } from '../types';
 import { CancelledError, throwIfCancelled } from '../utils/net';
 import { formatDuration, formatSubtitleTimestamp, formatUnixDate, renderTemplate } from '../utils/text';
-import { ChatParams, chatCompletion, completeOrStream, LlmError, toChatParams, TokenUsage } from './openai-client';
+import { chatCompletion, completeOrStream, LlmError, toChatParams } from './openai-client';
+import type { ChatParams, TokenUsage } from './openai-client';
 
 /**
  * 解析生效的提示词模板：用户自定义优先；
@@ -14,10 +15,8 @@ export function resolvePromptTemplate(settings: AiSummarySettings): string {
 	return getLocale() === 'en' ? DEFAULT_PROMPT_TEMPLATE_EN : DEFAULT_SETTINGS.promptTemplate;
 }
 
-/** 分段字符上限常量已移至 DEFAULT_SETTINGS.chunkCharLimit（可由用户按模型上下文调整） */
-
-/** 分段提炼的默认并发请求数：加速长字幕总结，同时避免触发服务商限流（可由 distillConcurrency 设置调整） */
-const DISTILL_CONCURRENCY = 3;
+/** 分段提炼的默认并发请求数（与设置默认值同源）：加速长字幕总结，同时避免触发服务商限流 */
+const DISTILL_CONCURRENCY = DEFAULT_SETTINGS.distillConcurrency;
 /** 分段提炼并发数上限（设置页档位与运行时钳制共用） */
 export const DISTILL_CONCURRENCY_MAX = 5;
 
@@ -74,8 +73,8 @@ export interface SummarizeOptions {
 	chapters?: VideoChapter[];
 }
 
-/** 按行边界将字幕文本切分为不超过 limit 字符的块（导出供单元测试） */
-export function splitTranscript(text: string, limit = 6000): string[] {
+/** 按行边界将字幕文本切分为不超过 limit 字符的块（limit 默认取设置默认值；导出供单元测试） */
+export function splitTranscript(text: string, limit = DEFAULT_SETTINGS.chunkCharLimit): string[] {
 	const lines = text.split('\n');
 	const chunks: string[] = [];
 	let current: string[] = [];
@@ -92,8 +91,6 @@ export function splitTranscript(text: string, limit = 6000): string[] {
 	if (current.length > 0) chunks.push(current.join('\n'));
 	return chunks;
 }
-
-/** 分段字符上限常量已移至 DEFAULT_SETTINGS.chunkCharLimit（可由用户按模型上下文调整） */
 
 /** 分段提炼错误的处置：取消与认证/配置类（不可重试）中止任务；瞬态错误记入失败集补试（导出供单元测试） */
 export function classifyChunkError(error: unknown): 'fatal' | 'retry' {
