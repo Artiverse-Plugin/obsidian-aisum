@@ -526,7 +526,7 @@ describe('SummaryRunner：批量', () => {
 		const h = harness({}, [videoMeta(A)]);
 		h.ask.mockImplementation(async () => ({ choice: 'update', applyAll: true }));
 		await h.runner.run(videoRequest(A));
-		expect(h.ask).toHaveBeenCalledWith(notePath(A), 1, false);
+		expect(h.ask).toHaveBeenCalledWith(notePath(A), 1, expect.any(String), false);
 		expect(h.app.vault.files.size).toBe(1);
 		expect(h.app.file(notePath(A))?.content).not.toContain('旧正文');
 	});

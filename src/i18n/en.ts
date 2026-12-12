@@ -156,6 +156,9 @@ export const en: Messages = {
 
 	// Existing-summary modal (batch)
 	existingApplyAll: "Don't ask again for the rest of this batch",
+	existingPreviewOldLabel: 'Current summary (before update)',
+	existingPreviewNewLabel: 'New summary (after update)',
+	existingPreviewNoMarker: 'The old note has no plugin-generated region markers: updating overwrites the whole note and handwritten content is lost (after the update it carries markers, later updates only replace the region)',
 
 	// Streaming
 	errStreamIdleTimeout:

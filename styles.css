@@ -1272,6 +1272,42 @@ a.aisum-meta-title:hover {
 	margin-top: 4px;
 }
 
+/* 更新前预览：旧总结 / 新总结对比（等宽文本块，超出滚动） */
+.aisum-existing-preview {
+	margin: 12px 0 4px;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.aisum-existing-preview-label {
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+	font-weight: 600;
+}
+
+.aisum-existing-preview-old,
+.aisum-existing-preview-new {
+	background: var(--background-secondary);
+	border-radius: 8px;
+	font-family: var(--font-monospace);
+	font-size: var(--font-ui-small);
+	line-height: 1.5;
+	white-space: pre-wrap;
+	word-break: break-word;
+	max-height: 220px;
+	overflow: auto;
+	padding: 8px 12px;
+}
+
+.aisum-existing-preview-old {
+	border-left: 3px solid var(--text-muted);
+}
+
+.aisum-existing-preview-new {
+	border-left: 3px solid var(--interactive-accent);
+}
+
 .aisum-conflict-buttons {
 	display: flex;
 	flex-direction: column;

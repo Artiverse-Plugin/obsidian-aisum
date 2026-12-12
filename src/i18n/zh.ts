@@ -139,6 +139,9 @@ export const zh = {
 
 	// 更新弹窗（批量）
 	existingApplyAll: '本批次内不再询问',
+	existingPreviewOldLabel: '当前总结（更新前）',
+	existingPreviewNewLabel: '新总结（更新后）',
+	existingPreviewNoMarker: '旧笔记没有插件生成的正文区域标记：更新将整篇覆盖，手写内容会丢失（更新后即带标记，之后的更新只替换正文区域）',
 
 	// 流式
 	errStreamIdleTimeout: '流式响应超过 {{seconds}} 秒无数据，连接已中断。可稍后重试或在设置中调大 Timeout',

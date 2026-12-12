@@ -14,6 +14,7 @@ export {
 	buildMarkdown,
 	buildTranscriptMarkdown,
 	extractCustomFrontmatter,
+	extractSummaryRegion,
 	extractTranscriptAppendix,
 	isTranscriptCompanion,
 	mergeIntoExistingNote,

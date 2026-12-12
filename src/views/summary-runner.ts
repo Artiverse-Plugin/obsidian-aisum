@@ -78,7 +78,7 @@ export interface SummaryRunnerHost {
 	/** 当前设置（每次使用时读取） */
 	settings: () => AiSummarySettings;
 	/** 「已有总结」询问（视图用弹窗实现）；allowApplyAll 为真时可返回「应用到全部」 */
-	askExistingSummary: (latestPath: string, count: number, allowApplyAll: boolean) => Promise<ExistingSummaryAnswer>;
+	askExistingSummary: (latestPath: string, count: number, newSummary: string, allowApplyAll: boolean) => Promise<ExistingSummaryAnswer>;
 	/** 用户提示（Notice） */
 	notify: (message: string, timeout?: number) => void;
 	/** 把总结 Markdown 写入剪贴板；不可用时抛错 */
@@ -575,7 +575,13 @@ export class SummaryRunner {
 		await previous;
 		try {
 			if (this.existingSummaryPolicy !== null) return this.existingSummaryPolicy;
-			const answer = await this.host.askExistingSummary(latestPath, count, this.isBatchRun);
+			const answer = await this.host.askExistingSummary(
+				latestPath,
+				count,
+				// 更新前预览：本次生成的总结正文（弹窗与旧笔记正文区域对比）
+				this.lastResult?.summary ?? '',
+				this.isBatchRun,
+			);
 			if (answer.applyAll) this.existingSummaryPolicy = answer.choice;
 			return answer.choice;
 		} finally {

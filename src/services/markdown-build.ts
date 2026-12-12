@@ -407,6 +407,15 @@ export function mergeIntoExistingNote(existing: string, generated: string): stri
 	return `${sections.join('\n\n')}\n`;
 }
 
+/** 提取旧笔记正文区域（两个标记之间）的当前总结；无完整标记时返回 null（导出供更新预览与单元测试） */
+export function extractSummaryRegion(existing: string): string | null {
+	const body = splitFrontmatter(existing).body;
+	const start = body.indexOf(SUMMARY_START_MARKER);
+	const end = body.indexOf(SUMMARY_END_MARKER);
+	if (start < 0 || end < start) return null;
+	return body.slice(start + SUMMARY_START_MARKER.length, end).trim();
+}
+
 /** 组装伴生字幕文件内容：最小 frontmatter（便于反链与检索）+ 全文字幕（导出供单元测试） */
 export function buildTranscriptMarkdown(meta: VideoMeta, transcript: string): string {
 	const lines = [

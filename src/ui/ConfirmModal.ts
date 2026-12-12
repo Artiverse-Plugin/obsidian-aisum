@@ -1,5 +1,6 @@
 import { Modal, Setting, type App } from 'obsidian';
 import { t } from '../i18n';
+import { extractSummaryRegion } from '../services/markdown';
 import type { ExistingSummaryChoice } from '../services/markdown';
 import type { AccentColor } from '../types';
 
@@ -13,6 +14,8 @@ export interface ExistingSummaryAnswer {
 export class ExistingSummaryModal extends Modal {
 	private readonly latestPath: string;
 	private readonly count: number;
+	private readonly oldSummary: string | null;
+	private readonly newSummary: string;
 	private readonly allowApplyAll: boolean;
 	private readonly accent: AccentColor;
 	private readonly onAnswer: (answer: ExistingSummaryAnswer) => void;
@@ -23,6 +26,8 @@ export class ExistingSummaryModal extends Modal {
 		app: App,
 		latestPath: string,
 		count: number,
+		oldSummary: string | null,
+		newSummary: string,
 		allowApplyAll: boolean,
 		onAnswer: (answer: ExistingSummaryAnswer) => void,
 		accent: AccentColor = 'blue',
@@ -30,6 +35,8 @@ export class ExistingSummaryModal extends Modal {
 		super(app);
 		this.latestPath = latestPath;
 		this.count = count;
+		this.oldSummary = oldSummary;
+		this.newSummary = newSummary;
 		this.allowApplyAll = allowApplyAll;
 		this.onAnswer = onAnswer;
 		this.accent = accent;
@@ -44,6 +51,16 @@ export class ExistingSummaryModal extends Modal {
 			cls: 'aisum-conflict-path',
 			text: this.latestPath,
 		});
+		// 更新前预览：旧笔记正文区域的当前总结与新生成的总结对比（旧笔记无区域标记时说明将整篇覆盖）
+		const preview = this.contentEl.createDiv({ cls: 'aisum-existing-preview' });
+		if (this.oldSummary !== null) {
+			preview.createDiv({ cls: 'aisum-existing-preview-label', text: t('existingPreviewOldLabel') });
+			preview.createDiv({ cls: 'aisum-existing-preview-old', text: truncateForPreview(this.oldSummary) });
+			preview.createDiv({ cls: 'aisum-existing-preview-label', text: t('existingPreviewNewLabel') });
+			preview.createDiv({ cls: 'aisum-existing-preview-new', text: truncateForPreview(this.newSummary) });
+		} else {
+			preview.createDiv({ text: t('existingPreviewNoMarker') });
+		}
 		this.contentEl.createDiv({
 			cls: 'aisum-existing-warning',
 			text: t('existingOverwriteWarning'),
@@ -84,18 +101,31 @@ export class ExistingSummaryModal extends Modal {
 	}
 }
 
-/** 把 ExistingSummaryModal 包装为可用于 saveSummaryToFile 的询问回调 */
+/** 预览截断：正文可能很长，弹窗只展示开头若干行（完整内容以保存后的笔记为准） */
+const PREVIEW_MAX_LINES = 12;
+
+function truncateForPreview(text: string): string {
+	const lines = text.split('\n');
+	if (lines.length <= PREVIEW_MAX_LINES) return text;
+	return `${lines.slice(0, PREVIEW_MAX_LINES).join('\n')}\n…`;
+}
+
+/** 把 ExistingSummaryModal 包装为可用于 saveSummaryToFile 的询问回调；oldSummary/newSummary 为更新前预览 */
 export function askExistingSummary(
 	app: App,
 	latestPath: string,
 	count: number,
-	options?: { allowApplyAll?: boolean; accent?: AccentColor },
+	newSummary: string,
+	options?: { allowApplyAll?: boolean; accent?: AccentColor; oldSummary?: string | null },
 ): Promise<ExistingSummaryAnswer> {
+	const oldSummary = options?.oldSummary ?? null;
 	return new Promise((resolve) => {
 		new ExistingSummaryModal(
 			app,
 			latestPath,
 			count,
+			oldSummary,
+			newSummary,
 			options?.allowApplyAll ?? false,
 			resolve,
 			options?.accent ?? 'blue',

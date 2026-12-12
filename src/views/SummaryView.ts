@@ -2,7 +2,7 @@ import { ItemView, MarkdownRenderer, Notice, TFile, type WorkspaceLeaf } from 'o
 import { t } from '../i18n';
 import type AiSummaryPlugin from '../main';
 import { buildAnkiCsv, parseAnkiCards, resolveAnkiSections } from '../services/anki';
-import { saveAnkiCsv } from '../services/markdown';
+import { extractSummaryRegion, saveAnkiCsv } from '../services/markdown';
 import { getRecentSummaries } from '../services/history';
 import type { HistoryEntry } from '../services/history';
 import { askExistingSummary } from '../ui/ConfirmModal';
@@ -151,11 +151,23 @@ export class SummaryView extends ItemView {
 			// 跨会话队列：data.json 持久化的条目在编排层构造时恢复
 			persistedQueue: this.plugin.persistedQueue,
 			onQueuePersist: (items) => this.plugin.persistQueue(items),
-			askExistingSummary: (latestPath, count, allowApplyAll) =>
-				askExistingSummary(this.app, latestPath, count, {
+			askExistingSummary: async (latestPath, count, newSummary, allowApplyAll) => {
+				// 更新前预览：读取旧笔记正文区域的当前总结（无区域标记时为 null，弹窗提示整篇覆盖）
+				let oldSummary: string | null = null;
+				const file = this.app.vault.getAbstractFileByPath(latestPath);
+				if (file instanceof TFile) {
+					try {
+						oldSummary = extractSummaryRegion(await this.app.vault.cachedRead(file));
+					} catch {
+						// 读取失败不阻断询问：预览退化为无标记提示
+					}
+				}
+				return askExistingSummary(this.app, latestPath, count, newSummary, {
 					allowApplyAll,
 					accent: this.plugin.settings.accentColor,
-				}),
+					oldSummary,
+				});
+			},
 			notify: (message, timeout) => {
 				if (timeout === undefined) new Notice(message);
 				else new Notice(message, timeout);
