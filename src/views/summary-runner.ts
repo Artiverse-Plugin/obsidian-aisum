@@ -19,13 +19,10 @@ import type {
 import { CancelledError } from '../utils/net';
 import { describeError, formatError, linkifyTimestamps } from '../utils/text';
 import {
-	BilibiliError,
-	fetchMergedSubtitleContent,
 	fetchResourceByBvid,
 	fetchSubtitleContent,
-	fetchSubtitleTracks,
+	fetchSubtitleForCid,
 	parsePageParam,
-	pickSubtitleTrack,
 	withPageMeta,
 } from '../services/bilibili';
 import type { VideoResource } from '../services/bilibili';
@@ -206,6 +203,15 @@ export class SummaryRunner {
 		this.abortController?.abort();
 	}
 
+	/**
+	 * 外部（Sync 等）修改了持久化队列：空闲时同步队列状态（运行中不打断，
+	 * 任务结束后由下一次保存自然收敛）。不重建编排层——展示结果等状态得以延续。
+	 */
+	syncPersistedQueue(items: readonly QueueItem[]): void {
+		if (this.running) return;
+		this.queueState.restore(items);
+	}
+
 	/** 主入口：视频链接（支持多链接批量）或手动转写 → AI 总结 →（自动）保存 */
 	async run(request: RunRequest): Promise<void> {
 		const configProblem = getConfigError(toChatParams(this.settings()));
@@ -262,21 +268,14 @@ export class SummaryRunner {
 		const settings = this.settings();
 		await this.runTask(async (signal) => {
 			this.setStage('subtitle');
-			const { tracks, chapters } = await fetchSubtitleTracks(source.bvid, page.cid, settings.bilibiliCookie, signal);
-			if (tracks.length === 0) {
-				throw new BilibiliError(t('errPageNoSubtitle'));
-			}
-			let picked = pickSubtitleTrack(tracks, settings.subtitleLangPrefs);
-			let subtitle: SubtitleResult;
-			if (settings.subtitleMergeMode === 'merge' && tracks.length > 1) {
-				subtitle = await fetchMergedSubtitleContent(tracks, settings.subtitleLangPrefs, signal);
-				picked = null;
-			} else {
-				if (!picked) {
-					throw new BilibiliError(t('errTrackPick'));
-				}
-				subtitle = await fetchSubtitleContent(picked, signal);
-			}
+			const { tracks, chapters, subtitle } = await fetchSubtitleForCid(
+				source.bvid,
+				page.cid,
+				settings.bilibiliCookie,
+				settings.subtitleLangPrefs,
+				settings.subtitleMergeMode === 'merge',
+				signal,
+			);
 			// 链接按新分P重建（落到该分P而不是 P1）；可对已调整过的元数据重复调用
 			const context: RunContext = {
 				meta: withPageMeta(source, page),
@@ -294,11 +293,15 @@ export class SummaryRunner {
 		});
 	}
 
-	/** 切换字幕轨道：复用已获取的元数据与看点，重新下载字幕并重新总结 */
+	/**
+	 * 切换字幕轨道：复用已获取的元数据、弹幕采样与看点，重新下载字幕并重新总结。
+	 * 单轨道模式下点击当前轨道为无操作；合并模式下轨道 chip 高亮「参与合并的轨道」，
+	 * 点击任意轨道则明确切换为该单轨道总结（用户选择覆盖自动合并规则）。
+	 */
 	async switchTrack(track: SubtitleTrack): Promise<void> {
 		const shown = this.displayed;
 		if (this.running || !this.lastResult || !shown) return;
-		if (track.lan === this.lastResult.subtitle.trackLan) return;
+		if (this.lastResult.subtitle.trackLan === track.lan) return;
 		// 同一视频换轨道：复用当前展示结果已取到的弹幕采样，不重新请求
 		const context: RunContext = { ...shown };
 		await this.runTask(async (signal) => {

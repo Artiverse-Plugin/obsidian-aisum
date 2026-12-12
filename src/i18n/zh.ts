@@ -85,7 +85,6 @@ export const zh = {
 		'字幕很长（共 {{count}} 段）：分段要点合并后仍超出单次请求上限，又经过 {{levels}} 级压缩后才汇总，细节损失会更明显。',
 	mergeOverflowNote:
 		'内容极长：要点经过多级压缩后仍超出分段上限，最终总结可能不完整；可在设置中调大「分段字符上限」。',
-	errPageNoSubtitle: '该分P没有可用字幕（可能尚未生成 CC/AI 字幕）',
 
 	// 批量总结
 	batchProgressTemplate: '（{{current}}/{{total}}）',

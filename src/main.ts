@@ -32,6 +32,8 @@ export default class AiSummaryPlugin extends Plugin {
 	private localeChangeListeners = new Set<() => void>();
 	/** 设置变更监听：总结视图注册回调，外观类设置（强调色 / 封面 / 面板）修改后即时生效 */
 	private settingsChangeListeners = new Set<() => void>();
+	/** 队列被外部修改（Sync 等）的监听：总结视图注册回调，空闲时重建编排层以同步队列 */
+	private queueExternalListeners = new Set<() => void>();
 
 	async onload() {
 		await this.loadSettings();
@@ -184,6 +186,8 @@ export default class AiSummaryPlugin extends Plugin {
 		}
 		this.notifyLocaleChange();
 		this.notifySettingsChange();
+		// 队列条目也可能被外部修改：通知视图重建编排层（运行中则等任务结束后再同步）
+		this.notifyQueueExternalChange();
 	}
 
 	/** 应用界面语言并通知打开中的视图刷新静态文案 */
@@ -210,12 +214,24 @@ export default class AiSummaryPlugin extends Plugin {
 		};
 	}
 
+	/** 队列被外部修改（Sync 等）的监听注册；返回注销函数 */
+	onQueueExternalChange(listener: () => void): () => void {
+		this.queueExternalListeners.add(listener);
+		return () => {
+			this.queueExternalListeners.delete(listener);
+		};
+	}
+
 	private notifyLocaleChange(): void {
 		for (const listener of [...this.localeChangeListeners]) listener();
 	}
 
 	private notifySettingsChange(): void {
 		for (const listener of [...this.settingsChangeListeners]) listener();
+	}
+
+	private notifyQueueExternalChange(): void {
+		for (const listener of [...this.queueExternalListeners]) listener();
 	}
 
 	/** 从手动笔记的「原始字幕」附录提取转写，预填手动模式并立即重新总结 */

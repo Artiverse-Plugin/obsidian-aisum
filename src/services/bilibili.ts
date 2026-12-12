@@ -565,6 +565,37 @@ export function applyRequestedPage(resource: VideoResource, pageNumber?: number)
 }
 
 /**
+ * 获取字幕轨道列表 + 看点 + 选定字幕内容（单视频、分P切换、批量共用）。
+ * merge 为 true 且存在多条轨道时按时间轴合并多轨道（AI 与人工字幕常互补），
+ * 否则按语言优先级选单轨道；无轨道或选不出轨道时报错。
+ */
+export async function fetchSubtitleForCid(
+	bvid: string,
+	cid: number,
+	cookie: string,
+	langPrefs: string,
+	merge?: boolean,
+	signal?: AbortSignal,
+): Promise<{ tracks: SubtitleTrack[]; chapters: VideoChapter[]; subtitle: SubtitleResult }> {
+	throwIfCancelled(signal);
+	const { tracks, chapters } = await fetchSubtitleTracks(bvid, cid, cookie, signal);
+	if (tracks.length === 0) {
+		throw new BilibiliError(t('errNoSubtitle'));
+	}
+	const picked = pickSubtitleTrack(tracks, langPrefs);
+	let subtitle: SubtitleResult;
+	if (merge && tracks.length > 1) {
+		subtitle = await fetchMergedSubtitleContent(tracks, langPrefs, signal);
+	} else {
+		if (!picked) {
+			throw new BilibiliError(t('errTrackPick'));
+		}
+		subtitle = await fetchSubtitleContent(picked, signal);
+	}
+	return { tracks, chapters, subtitle };
+}
+
+/**
  * 按 BV 号获取视频 + 字幕轨道列表 + 选定字幕内容 + 视频看点（批量/单视频共用）。
  * 返回的 resource.meta 已按分P调整链接；pageNumber 仅单视频流程传入（批量队列按 BV 号组织，始终取 P1）。
  * merge 为 true 且存在多条轨道时按时间轴合并多轨道（其余情况选单轨道）。
@@ -583,18 +614,14 @@ export async function fetchResourceByBvid(
 	const resource = applyRequestedPage(fetched, pageNumber);
 
 	onStage?.('subtitle');
-	throwIfCancelled(signal);
-	const { tracks, chapters } = await fetchSubtitleTracks(resource.meta.bvid, resource.cid, cookie, signal);
-	if (tracks.length === 0) {
-		throw new BilibiliError(t('errNoSubtitle'));
-	}
-	const track = pickSubtitleTrack(tracks, langPrefs);
-	if (!track) {
-		throw new BilibiliError(t('errTrackPick'));
-	}
-	const subtitle = merge && tracks.length > 1
-		? await fetchMergedSubtitleContent(tracks, langPrefs, signal)
-		: await fetchSubtitleContent(track, signal);
+	const { tracks, chapters, subtitle } = await fetchSubtitleForCid(
+		resource.meta.bvid,
+		resource.cid,
+		cookie,
+		langPrefs,
+		merge,
+		signal,
+	);
 	return { resource, subtitle, tracks, chapters };
 }
 

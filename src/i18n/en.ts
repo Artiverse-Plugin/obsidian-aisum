@@ -90,7 +90,6 @@ export const en: Messages = {
 		'The subtitle is very long ({{count}} segments): the distilled key points still exceeded the single-request limit, so they were condensed {{levels}} more time(s) before the final summary; expect more detail loss.',
 	mergeOverflowNote:
 		'The content is extremely long: the key points still exceed the segment limit after multiple condensing passes, so the final summary may be incomplete; raise "Segment char limit" in the settings.',
-	errPageNoSubtitle: 'No subtitles available for this part (CC/AI subtitles may not exist yet)',
 
 	// Batch summarization
 	batchProgressTemplate: '({{current}}/{{total}})',

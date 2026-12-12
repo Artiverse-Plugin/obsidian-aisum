@@ -40,14 +40,12 @@ export class HistoryPanelView {
 		this.drawList();
 	}
 
-	/** 按当前搜索词过滤条目并重绘列表区与汇总行 */
+	/** 按当前搜索词过滤条目并重绘列表区与汇总行（仅匹配标题与 BV 号，不匹配完整 vault 路径） */
 	private drawList(): void {
 		const shown = this.query
 			? this.entries.filter(
 					(entry) =>
-						entry.title.toLowerCase().includes(this.query) ||
-						entry.bvid.toLowerCase().includes(this.query) ||
-						entry.path.toLowerCase().includes(this.query),
+						entry.title.toLowerCase().includes(this.query) || entry.bvid.toLowerCase().includes(this.query),
 				)
 			: this.entries;
 		const list = this.listEl;

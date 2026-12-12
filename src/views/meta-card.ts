@@ -97,7 +97,8 @@ export class MetaCardView {
 			container,
 			tracks,
 			t('trackLabel'),
-			(track) => track.lan === subtitle.trackLan,
+			// 合并模式（trackLan 形如 "zh-CN+en"）：参与合并的轨道都高亮；单轨道时精确匹配
+			(track) => subtitle.trackLan.split('+').includes(track.lan),
 			(track) => (track.isAi ? `${track.lanDoc} ${t('chipAiSuffix')}` : `${track.lanDoc} ${t('chipCcSuffix')}`),
 			this.callbacks.onTrackSelect,
 		);

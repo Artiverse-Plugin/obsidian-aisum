@@ -66,6 +66,8 @@ export class SummaryView extends ItemView {
 	/** 语言切换 / 设置变更注销句柄（视图关闭时注销） */
 	private unregisterLocaleChange?: () => void;
 	private unregisterSettingsChange?: () => void;
+	/** 队列被外部修改（Sync 等）的注销句柄 */
+	private unregisterQueueExternalChange?: () => void;
 	/** 当前展示的错误信息（页面重建后恢复展示） */
 	private shownError: string | null = null;
 	/** 流式预览状态：进行中标志、缓冲与节流计时 */
@@ -120,11 +122,16 @@ export class SummaryView extends ItemView {
 		this.unregisterLocaleChange = this.plugin.onLocaleChange(() => this.refreshLocale());
 		// 外观类设置（强调色 / 封面 / 历史面板）修改后即时生效，无需重开页面
 		this.unregisterSettingsChange = this.plugin.onSettingsChange(() => this.refreshAppearance());
+		// 队列被 Sync 等外部修改：空闲时同步编排层队列状态（不重建编排层，展示结果得以延续）
+		this.unregisterQueueExternalChange = this.plugin.onQueueExternalChange(() => {
+			if (!this.runner.busy) this.runner.syncPersistedQueue(this.plugin.persistedQueue);
+		});
 	}
 
 	async onClose(): Promise<void> {
 		this.unregisterLocaleChange?.();
 		this.unregisterSettingsChange?.();
+		this.unregisterQueueExternalChange?.();
 		if (this.historyRefreshTimer !== null) {
 			window.clearTimeout(this.historyRefreshTimer);
 			this.historyRefreshTimer = null;

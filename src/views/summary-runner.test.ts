@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SummaryRunner } from './summary-runner';
 import type { SummaryRunnerEvents, SummaryRunnerHost } from './summary-runner';
-import { fetchResourceByBvid, fetchSubtitleContent, fetchSubtitleTracks } from '../services/bilibili';
+import { fetchResourceByBvid, fetchSubtitleContent, fetchSubtitleForCid } from '../services/bilibili';
 import type { VideoResource } from '../services/bilibili';
 import { fetchDanmaku } from '../services/danmaku';
 import { summarizeVideo } from '../services/llm';
@@ -16,7 +16,7 @@ import type { AiSummarySettings, SubtitleResult, SummaryStage, VideoChapter, Vid
 vi.mock('../services/bilibili', async (importOriginal) => ({
 	...(await importOriginal<typeof import('../services/bilibili')>()),
 	fetchResourceByBvid: vi.fn(),
-	fetchSubtitleTracks: vi.fn(),
+	fetchSubtitleForCid: vi.fn(),
 	fetchSubtitleContent: vi.fn(),
 }));
 vi.mock('../services/danmaku', async (importOriginal) => ({
@@ -29,7 +29,7 @@ vi.mock('../services/llm', async (importOriginal) => ({
 }));
 
 const fetchResourceMock = vi.mocked(fetchResourceByBvid);
-const fetchTracksMock = vi.mocked(fetchSubtitleTracks);
+const fetchForCidMock = vi.mocked(fetchSubtitleForCid);
 const fetchContentMock = vi.mocked(fetchSubtitleContent);
 const fetchDanmakuMock = vi.mocked(fetchDanmaku);
 const summarizeMock = vi.mocked(summarizeVideo);
@@ -316,16 +316,16 @@ describe('SummaryRunner：分P与字幕轨道切换', () => {
 	it('切换分P：按该分P的 cid 重新获取轨道与看点，链接落到新分P', async () => {
 		const h = await runMultiPartVideo();
 		const chapters: VideoChapter[] = [{ from: 0, to: 30, content: '第二P的看点' }];
-		fetchTracksMock.mockImplementation(async () => ({
+		fetchForCidMock.mockImplementation(async () => ({
 			tracks: [{ lan: 'zh-CN', lanDoc: '中文（中国）', url: 'https://example.com/p2-zh.json', isAi: false }],
 			chapters,
+			subtitle: subtitle('第二P'),
 		}));
-		fetchContentMock.mockImplementation(async () => subtitle('第二P'));
 		const secondPage = h.runner.context?.pages[1];
 		if (!secondPage) throw new Error('测试素材缺少第二P');
 		await h.runner.switchPage(secondPage);
 
-		expect(fetchTracksMock).toHaveBeenCalledWith(A, 13, '', expect.anything());
+		expect(fetchForCidMock).toHaveBeenCalledWith(A, 13, '', 'zh-CN, ai-zh, en', false, expect.anything());
 		expect(h.runner.result?.meta.url).toBe(`https://www.bilibili.com/video/${A}/?p=2`);
 		expect(h.runner.context).toMatchObject({ activePageCid: 13, page: { page: 2 }, chapters });
 		expect(summarizeMock.mock.calls.at(-1)?.[3]).toMatchObject({ chapters });
@@ -346,6 +346,34 @@ describe('SummaryRunner：分P与字幕轨道切换', () => {
 		await h.runner.switchTrack(english);
 		expect(fetchDanmakuMock).toHaveBeenCalledTimes(1);
 		expect(summarizeMock.mock.calls.at(-1)?.[3]).toMatchObject({ danmaku: '弹幕 11', chapters });
+		expect(h.runner.result?.subtitle.trackLan).toBe('en');
+	});
+
+	it('合并模式下切换轨道：trackLan 为拼接串，点击轨道不再静默失效，按单轨道重新总结', async () => {
+		const chapters: VideoChapter[] = [{ from: 0, to: 30, content: '看点' }];
+		fetchResourceMock.mockImplementation(async (bvid, _cookie, _prefs, _stage, _signal, _page, merge) => {
+			const base = fetched(bvid, chapters);
+			if (!merge) return base;
+			return {
+				...base,
+				subtitle: {
+					text: '[00:00] 合并的正文',
+					trackLan: 'zh-CN+en',
+					trackDoc: '中文（中国） / 英语',
+					lineCount: 1,
+				},
+			};
+		});
+		const h = harness({ subtitleMergeMode: 'merge' });
+		fetchContentMock.mockImplementation(async (track) => subtitle('英文轨道', track.lan));
+		await h.runner.run(videoRequest(A));
+		expect(h.runner.result?.subtitle.trackLan).toBe('zh-CN+en');
+
+		// 合并模式点某轨道：不再以拼接串判重而静默失效，走单轨道重新总结
+		const english = h.runner.context?.tracks.find((track) => track.lan === 'en');
+		if (!english) throw new Error('测试素材缺少英文轨道');
+		await h.runner.switchTrack(english);
+		expect(summarizeMock).toHaveBeenCalledTimes(2);
 		expect(h.runner.result?.subtitle.trackLan).toBe('en');
 	});
 
