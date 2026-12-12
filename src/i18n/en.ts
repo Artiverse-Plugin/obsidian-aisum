@@ -191,6 +191,8 @@ export const en: Messages = {
 		'Maintain multiple API configurations for quick switching; editing the fields below only affects the active profile',
 	profileNew: 'New profile',
 	profileDelete: 'Delete active profile',
+	profileLocalOllama: 'New Ollama local profile (transcripts stay on this machine)',
+	profileLocalLmstudio: 'New LM Studio local profile (transcripts stay on this machine)',
 	profilePresetNone: 'Unbound (keep current preset)',
 	profileNewName: 'Profile',
 	noticeProfileLast: 'Keep at least one profile',

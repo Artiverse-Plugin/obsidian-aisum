@@ -181,6 +181,8 @@ export const zh = {
 	settingsProvidersDesc: '维护多套 API 配置快速切换；下方字段编辑仅作用于当前档案',
 	profileNew: '新建档案',
 	profileDelete: '删除当前档案',
+	profileLocalOllama: '新建 Ollama 本地档案（字幕不出本机）',
+	profileLocalLmstudio: '新建 LM Studio 本地档案（字幕不出本机）',
 	profilePresetNone: '不绑定（保持当前预设）',
 	profileNewName: '档案',
 	noticeProfileLast: '至少保留一个档案',

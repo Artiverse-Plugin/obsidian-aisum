@@ -10,6 +10,7 @@ import { testConnection, toChatParams } from '../services/openai-client';
 import {
 	addPromptPreset,
 	addProvider,
+	createLocalProfile,
 	deletePromptPreset,
 	deleteProvider,
 	restorePromptPresetDefault,
@@ -52,6 +53,17 @@ export function buildProviderManager(setting: Setting, tab: AiSummarySettingTab)
 		button.setIcon('plus').setTooltip(t('profileNew')).onClick(() => {
 			// 新档案复制当前档案（地址不变），已拉取的模型列表仍有效
 			addProvider(tab.plugin, () => tab.rerender());
+		}),
+	);
+	// 本地模型一键建档：字幕不出本机（密钥留空，本地服务通常不校验）
+	setting.addExtraButton((button) =>
+		button.setIcon('server').setTooltip(t('profileLocalOllama')).onClick(() => {
+			createLocalProfile(tab.plugin, () => tab.rerender(), 'ollama');
+		}),
+	);
+	setting.addExtraButton((button) =>
+		button.setIcon('server').setTooltip(t('profileLocalLmstudio')).onClick(() => {
+			createLocalProfile(tab.plugin, () => tab.rerender(), 'lmstudio');
 		}),
 	);
 	setting.addExtraButton((button) =>

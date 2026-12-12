@@ -72,6 +72,40 @@ export function addProvider(plugin: AiSummaryPlugin, rerender: Rerender): void {
 	rerender();
 }
 
+/** 本地模型服务预设（字幕不出本机；密钥留空，本地服务通常不校验） */
+const LOCAL_PRESETS: Record<'ollama' | 'lmstudio', { name: string; baseUrl: string; model: string }> = {
+	ollama: { name: 'Ollama', baseUrl: 'http://localhost:11434/v1', model: 'qwen3:8b' },
+	lmstudio: { name: 'LM Studio', baseUrl: 'http://localhost:1234/v1', model: 'local-model' },
+};
+
+/** 一键新建本地模型档案（Ollama / LM Studio）：密钥留空，字幕不出本机 */
+export function createLocalProfile(plugin: AiSummaryPlugin, rerender: Rerender, kind: 'ollama' | 'lmstudio'): void {
+	const settings = plugin.settings;
+	const preset = LOCAL_PRESETS[kind];
+	let index = settings.providers.length + 1;
+	let name = preset.name;
+	while (settings.providers.some((profile) => profile.name === name)) {
+		name = `${preset.name} ${index}`;
+		index++;
+	}
+	const profile: ProviderProfile = {
+		name,
+		baseUrl: preset.baseUrl,
+		apiKey: '',
+		model: preset.model,
+		temperature: settings.temperature,
+		maxTokens: settings.maxTokens,
+		timeoutSeconds: settings.timeoutSeconds,
+		extraBody: settings.extraBody,
+		compatMode: settings.compatMode,
+	};
+	settings.providers.push(profile);
+	settings.activeProvider = name;
+	// 本地档案默认镜像到顶层字段（切换时 switchProvider 也会镜像）
+	void plugin.saveSettings();
+	rerender();
+}
+
 export function deleteProvider(plugin: AiSummaryPlugin, rerender: Rerender): void {
 	const settings = plugin.settings;
 	if (settings.providers.length <= 1) {
