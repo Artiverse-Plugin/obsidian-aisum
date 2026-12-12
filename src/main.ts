@@ -136,6 +136,11 @@ export default class AiSummaryPlugin extends Plugin {
 			this.saveTimer = null;
 			void this.saveData({ ...this.settings, version: SETTINGS_DATA_VERSION, queue: this.queueItems });
 		}
+		// 卸载后不再向视图派发通知：清空三个监听器集合，
+		// 避免视图未走 onClose（重载路径）时其回调闭包长期持有已销毁的视图与插件引用
+		this.localeChangeListeners.clear();
+		this.settingsChangeListeners.clear();
+		this.queueExternalListeners.clear();
 	}
 
 	/** 打开或聚焦“AI 总结”视图 */
