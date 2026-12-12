@@ -2,6 +2,7 @@ import { getLocale, t } from '../i18n';
 import { DEFAULT_SETTINGS, DEFAULT_PROMPT_TEMPLATE_EN } from '../types';
 import type { AiSummarySettings, VideoChapter, VideoMeta } from '../types';
 import { CancelledError, throwIfCancelled } from '../utils/net';
+import { runPool } from '../utils/concurrency';
 import {
 	formatDuration,
 	formatSubtitleTimestamp,
@@ -151,39 +152,21 @@ export async function runChunkPool(options: {
 	onProgress?: (completed: number) => void;
 }): Promise<Set<number>> {
 	const failed = new Set<number>();
-
-	const runPool = async (list: number[], reportProgress: boolean): Promise<void> => {
-		let next = 0;
-		let completed = 0;
-		const worker = async (): Promise<void> => {
-			for (;;) {
-				throwIfCancelled(options.signal);
-				const index = list[next];
-				next++;
-				if (index === undefined) return;
-				try {
-					await options.run(index);
-				} catch (error) {
-					if (classifyChunkError(error) === 'fatal') throw error;
-					failed.add(index);
-				}
-				if (reportProgress) {
-					completed++;
-					options.onProgress?.(completed);
-				}
-			}
-		};
-		await Promise.all(
-			Array.from({ length: Math.max(1, Math.min(options.concurrency, list.length)) }, () => worker()),
-		);
+	const onItemError = (error: unknown, index: number): 'fatal' | 'collected' => {
+		if (classifyChunkError(error) === 'fatal') return 'fatal';
+		failed.add(index);
+		return 'collected';
 	};
-
-	await runPool(options.indexes, true);
+	await runPool(options.indexes, async (index) => {
+		await options.run(index);
+	}, options.concurrency, { signal: options.signal, onProgress: options.onProgress, onItemError });
 	if (failed.size > 0) {
-		// chatCompletion 内部已有 3 次退避重试，此处只针对失败块再补试一轮
+		// chatCompletion 内部已有 3 次退避重试，此处只针对失败块再补试一轮；补试轮不推进进度
 		const retryList = [...failed];
 		failed.clear();
-		await runPool(retryList, false);
+		await runPool(retryList, async (index) => {
+			await options.run(index);
+		}, options.concurrency, { signal: options.signal, onItemError });
 	}
 	return failed;
 }

@@ -1,6 +1,7 @@
 import { parseBatchInputs, resolveBvid } from './bilibili';
 import { CancelledError, throwIfCancelled } from '../utils/net';
 import { describeError } from '../utils/text';
+import { runPool } from '../utils/concurrency';
 
 export type QueueItemStatus = 'pending' | 'running' | 'done' | 'failed';
 
@@ -99,28 +100,22 @@ export async function runBatchQueue(
 ): Promise<BatchQueueResult> {
 	const failures: { bvid: string; message: string }[] = [];
 	const total = bvids.length;
-	let nextIndex = 0;
-
-	const runWorker = async (): Promise<void> => {
-		for (;;) {
-			throwIfCancelled(signal);
-			const index = nextIndex;
-			nextIndex++;
-			if (index >= total) return;
-			const bvid = bvids[index];
-			if (!bvid) continue;
+	await runPool(
+		bvids,
+		async (bvid, index) => {
+			// 假值条目（防御脏数据）跳过：不计失败也不执行
+			if (!bvid) return;
 			try {
 				await task(bvid, index + 1);
 			} catch (error) {
 				if (error instanceof CancelledError) throw error;
 				failures.push({ bvid, message: describeError(error) });
 			}
-		}
-	};
-
-	const workerCount = Math.max(1, Math.min(Math.floor(concurrency), total || 1));
-	await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
-	// 任一 worker 因取消中止时整体上抛；此处兜底在取消后不再返回部分结果
+		},
+		concurrency,
+		{ signal },
+	);
+	// 任一 worker 因取消中止时 runPool 上抛；此处兜底在取消后不再返回部分结果
 	throwIfCancelled(signal);
 	return { ok: total - failures.length, total, failures };
 }
@@ -158,8 +153,12 @@ export async function resolveBatchBvids(input: string, signal?: AbortSignal): Pr
 	if (firstError) throw firstError;
 
 	const bvids: string[] = [];
+	const seen = new Set<string>();
 	for (const bvid of resolved) {
-		if (bvid && !bvids.includes(bvid)) bvids.push(bvid);
+		if (bvid && !seen.has(bvid)) {
+			seen.add(bvid);
+			bvids.push(bvid);
+		}
 	}
 	return bvids;
 }

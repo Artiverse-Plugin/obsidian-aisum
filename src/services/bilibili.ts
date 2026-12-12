@@ -7,6 +7,7 @@ import { requestUrl } from 'obsidian';
 import { t } from '../i18n';
 import type { SubtitleResult, SubtitleTrack, VideoChapter, VideoMeta, VideoPage } from '../types';
 import { CancelledError, throwIfCancelled, withCancellation, withRetry } from '../utils/net';
+import { runPool } from '../utils/concurrency';
 import { asArray, asNumber, asRecord, asString, pick, safeParseJson } from '../utils/json';
 import { describeError, formatSubtitleTimestamp } from '../utils/text';
 import {
@@ -408,35 +409,32 @@ export async function fetchMergedSubtitleContent(
 	const all: { from: number; content: string; order: number }[] = [];
 	let failed = 0;
 	// 受限并发下载（轨道通常 2-5 条，并发后取字幕阶段近乎并行）；单轨失败不中断合并
-	const pool = Math.max(1, Math.min(3, picked.length));
-	let next = 0;
-	const worker = async (): Promise<void> => {
-		for (;;) {
-			const index = next;
-			next++;
-			if (index >= picked.length) return;
-			const track = picked[index];
-			if (!track) return;
-			try {
-				const { status, text: rawText } = await fetchTextWithRetry(
-					track.url,
-					{ Referer: 'https://www.bilibili.com/' },
-					t('errSubtitleDownload'),
-					signal,
-				);
-				if (status < 200 || status >= 300) {
-					throw new BilibiliError(`${t('errSubtitleDownload')}（HTTP ${status}）`);
-				}
-				const json = safeParseJson(rawText);
-				for (const line of parseSubtitleLines(json)) all.push({ ...line, order: index });
-			} catch (error) {
-				if (error instanceof CancelledError) throw error;
-				// 单轨失败（如 404）不中断合并：其余轨道照常合并
-				failed++;
+	await runPool(
+		picked,
+		async (track, index) => {
+			const { status, text: rawText } = await fetchTextWithRetry(
+				track.url,
+				{ Referer: 'https://www.bilibili.com/' },
+				t('errSubtitleDownload'),
+				signal,
+			);
+			if (status < 200 || status >= 300) {
+				throw new BilibiliError(`${t('errSubtitleDownload')}（HTTP ${status}）`);
 			}
-		}
-	};
-	await Promise.all(Array.from({ length: pool }, () => worker()));
+			const json = safeParseJson(rawText);
+			for (const line of parseSubtitleLines(json)) all.push({ ...line, order: index });
+		},
+		Math.max(1, Math.min(3, picked.length)),
+		{
+			signal,
+			onItemError: (error) => {
+				// 取消立即中止整池；单轨失败（如 404）不中断合并：其余轨道照常合并
+				if (error instanceof CancelledError) return 'fatal';
+				failed++;
+				return 'collected';
+			},
+		},
+	);
 	if (all.length === 0) {
 		throw new BilibiliError(t('errSubtitleEmpty'));
 	}
