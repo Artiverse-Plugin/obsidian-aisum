@@ -5,6 +5,14 @@ export const zh = {
 	cancelledMsg: '任务已取消',
 	unknownDate: '未知',
 	untitledAuthor: '未知作者',
+	/** 总结语言留空时的运行时默认与设置页占位提示 */
+	summaryLanguageDefault: '中文',
+	/** Anki 章节关键词留空时的占位提示 */
+	ankiSectionsPlaceholder: 'Key concepts',
+	/** 笔记标签留空时的默认占位（含默认标签参数） */
+	defaultNoteTags: 'ai-summary, bilibili, {{tag}}',
+	/** 重试工具的不可达兜底文案 */
+	retryFailed: '重试失败',
 
 	// 命令与入口
 	ribbonTooltip: '打开 AI 总结',

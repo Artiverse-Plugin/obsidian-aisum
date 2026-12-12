@@ -118,5 +118,5 @@ export async function withRetry<T>(
 		}
 	}
 	// maxAttempts 已钳制为 ≥1，循环内必然 return 或 throw，此行仅为类型完备
-	throw lastError instanceof Error ? lastError : new Error('重试失败');
+	throw lastError instanceof Error ? lastError : new Error(t('retryFailed'));
 }

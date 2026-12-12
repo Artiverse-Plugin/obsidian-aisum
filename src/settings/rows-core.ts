@@ -151,7 +151,7 @@ export function buildOutputDir(setting: Setting, tab: AiSummarySettingTab): void
 export function buildNoteTags(setting: Setting, tab: AiSummarySettingTab): void {
 	setting.setName(t('settingsNoteTags')).setDesc(t('settingsNoteTagsDesc'));
 	setting.addText((text) => {
-		text.setPlaceholder(`ai-summary, bilibili, ${t('defaultVideoTag')}`).setValue(tab.plugin.settings.noteTags);
+		text.setPlaceholder(t('defaultNoteTags', { tag: t('defaultVideoTag') })).setValue(tab.plugin.settings.noteTags);
 		text.onChange(async (value) => {
 			tab.plugin.settings.noteTags = value;
 			await tab.plugin.saveSettings();
@@ -162,7 +162,7 @@ export function buildNoteTags(setting: Setting, tab: AiSummarySettingTab): void 
 export function buildSummaryLang(setting: Setting, tab: AiSummarySettingTab): void {
 	setting.setName(t('settingsSummaryLang')).setDesc(t('settingsSummaryLangDesc'));
 	setting.addText((text) => {
-		text.setPlaceholder('中文').setValue(tab.plugin.settings.summaryLanguage);
+		text.setPlaceholder(t('summaryLanguageDefault')).setValue(tab.plugin.settings.summaryLanguage);
 		text.onChange(async (value) => {
 			tab.plugin.settings.summaryLanguage = value.trim();
 			await tab.plugin.saveSettings();
@@ -196,7 +196,7 @@ export function buildCookie(setting: Setting, tab: AiSummarySettingTab): void {
 export function buildAnkiSections(setting: Setting, tab: AiSummarySettingTab): void {
 	setting.setName(t('settingsAnkiSections')).setDesc(t('settingsAnkiSectionsDesc'));
 	setting.addText((text) => {
-		text.setPlaceholder('Key concepts').setValue(tab.plugin.settings.ankiCardSections);
+		text.setPlaceholder(t('ankiSectionsPlaceholder')).setValue(tab.plugin.settings.ankiCardSections);
 		text.onChange(async (value) => {
 			tab.plugin.settings.ankiCardSections = value;
 			await tab.plugin.saveSettings();

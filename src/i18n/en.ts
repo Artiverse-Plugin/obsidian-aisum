@@ -7,6 +7,14 @@ export const en: Messages = {
 	cancelledMsg: 'Task cancelled',
 	unknownDate: 'Unknown',
 	untitledAuthor: 'Unknown author',
+	/** Runtime default and settings placeholder when summary language is empty */
+	summaryLanguageDefault: '中文',
+	/** Placeholder for Anki section keywords when empty */
+	ankiSectionsPlaceholder: 'Key concepts',
+	/** Default placeholder for note tags (with default tag param) */
+	defaultNoteTags: 'ai-summary, bilibili, {{tag}}',
+	/** Unreachable fallback text of the retry helper */
+	retryFailed: 'Retry failed',
 
 	// Commands & entries
 	ribbonTooltip: 'Open AI Summary',
