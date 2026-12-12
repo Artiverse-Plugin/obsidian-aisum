@@ -12,5 +12,10 @@ export function setIcon(): void {
 	/* 空实现：Node 测试环境没有 DOM */
 }
 
+/** 提示条：测试环境无 UI，静默吞掉（保留构造签名以兼容 new Notice(...) 调用） */
+export class Notice {
+	constructor(_message?: string | null, _timeout?: number) {}
+}
+
 export class TFile {}
 export class TFolder {}
