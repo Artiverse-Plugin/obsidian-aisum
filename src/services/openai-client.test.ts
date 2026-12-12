@@ -518,6 +518,19 @@ describe('chatCompletion 的 400 自动调整', () => {
 		expect(bodies[2]).not.toHaveProperty('temperature');
 	});
 
+	it('学到的调整超过有效期后按基准模式重新探测（TTL 过期）', async () => {
+		const bodies = respondWith(
+			{ status: 400, message: "Unsupported value: 'temperature' does not support 0.3 with this model." },
+			ok,
+		);
+		expect(await run()).toBe('成功');
+		// 快进超过 TTL：学到的调整视为过期，下一次调用重新带上 temperature
+		await vi.advanceTimersByTimeAsync(10 * 60 * 1000 + 1);
+		expect(await run()).toBe('成功');
+		expect(bodies).toHaveLength(3);
+		expect(bodies[2]).toHaveProperty('temperature', 0.3);
+	});
+
 	it('max_tokens 不受支持：改用 max_completion_tokens 后重试', async () => {
 		const bodies = respondWith({
 			status: 400,

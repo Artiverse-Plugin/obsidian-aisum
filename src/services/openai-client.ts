@@ -118,16 +118,31 @@ export function isReasoningModel(model: string): boolean {
 /**
  * 会话内记住的兼容调整，按「接口地址 + 模型」区分：服务商以 400 指出某参数不受支持后，
  * 同一组合的后续请求直接按调整后的参数发送，不必每次调用都先失败一次。
+ * 记录带时间戳，超过 TTL 视为过期（避免长期运行后服务商行为变化导致陈旧调整持续生效）。
  */
 interface LearnedCompat {
 	omitTemperature?: boolean;
 	maxTokensField?: 'max_tokens' | 'max_completion_tokens';
+	learnedAt?: number;
 }
+
+/** 兼容调整的会话内有效期（毫秒）：超过后按基准模式重新探测 */
+const LEARNED_COMPAT_TTL_MS = 10 * 60 * 1000;
 
 const learnedCompat = new Map<string, LearnedCompat>();
 
 function compatCacheKey(params: ChatParams): string {
 	return `${normalizeBaseUrl(params.baseUrl)}|${params.model.trim().toLowerCase()}`;
+}
+
+/** 读取仍未过期的兼容调整记录（导出供单元测试） */
+export function lookupLearnedCompat(params: ChatParams): LearnedCompat | null {
+	const learned = learnedCompat.get(compatCacheKey(params));
+	if (!learned) return null;
+	if (learned.learnedAt !== undefined && Date.now() - learned.learnedAt > LEARNED_COMPAT_TTL_MS) {
+		return null;
+	}
+	return learned;
 }
 
 /** 清空会话内的兼容调整记录（导出供单元测试） */
@@ -154,7 +169,7 @@ export function resolveCompatState(params: ChatParams): CompatState {
 		omitTemperature: reasoning,
 		maxTokensField: reasoning ? 'max_completion_tokens' : 'max_tokens',
 	};
-	const learned = learnedCompat.get(compatCacheKey(params));
+	const learned = lookupLearnedCompat(params);
 	if (learned?.omitTemperature) state.omitTemperature = true;
 	if (learned?.maxTokensField) state.maxTokensField = learned.maxTokensField;
 	return state;
@@ -185,7 +200,8 @@ function learnCompat(params: ChatParams, body: Record<string, unknown>, serverMe
 	const adjustment = compatAdjustmentForError(body, serverMessage);
 	if (!adjustment) return false;
 	const key = compatCacheKey(params);
-	learnedCompat.set(key, { ...learnedCompat.get(key), ...adjustment });
+	const previous = lookupLearnedCompat(params);
+	learnedCompat.set(key, { ...previous, ...adjustment, learnedAt: Date.now() });
 	return true;
 }
 
