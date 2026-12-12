@@ -1,6 +1,7 @@
 import { setIcon } from 'obsidian';
 import { t } from '../i18n';
 import type { AccentColor, SummaryResult, SummaryStage, TokenUsage } from '../types';
+import { formatCount } from '../utils/text';
 import { StageStepper } from './stepper';
 
 export type SummaryMode = 'video' | 'manual';
@@ -34,11 +35,6 @@ export interface ResultToolState {
 	anki: boolean;
 	edit: boolean;
 	open: boolean;
-}
-
-/** 千分位格式化 token 数（页面统计条用；笔记正文沿用原始数字） */
-function formatCount(value: number): string {
-	return value.toLocaleString();
 }
 
 /** 图标 + 文字的胶囊按钮；窄容器下仅保留图标，title / aria-label 始终提供完整名称 */

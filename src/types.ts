@@ -102,6 +102,8 @@ export interface AiSummarySettings {
 	summaryLanguage: string;
 	/** 字幕语言优先级，逗号分隔，例如 “zh-CN, ai-zh, en” */
 	subtitleLangPrefs: string;
+	/** 多字幕轨道合并：开启后按语言优先级选取多条轨道，按时间轴对齐去重后合并总结 */
+	subtitleMergeMode: 'off' | 'merge';
 	/** 是否写入 YAML frontmatter */
 	writeFrontmatter: boolean;
 	/** 同名文件冲突策略 */
@@ -180,6 +182,11 @@ export interface ProviderProfile {
 	extraBody: string;
 	/** 该档案的模型兼容模式；v7 及更早档案缺省时由迁移回填为 auto */
 	compatMode: ModelCompatMode;
+	/**
+	 * 切换到该档案时同步切换的提示词预设名（null/缺省 = 不绑定，保持当前预设）。
+	 * v8 引入：既有档案缺省为不绑定，升级不改变现有行为。
+	 */
+	promptPreset?: string | null;
 }
 
 /** 一套提示词模板预设（切换时模板镜像到顶层 promptTemplate） */
@@ -245,6 +252,8 @@ export interface SubtitleResult {
 	trackLan: string;
 	trackDoc: string;
 	lineCount: number;
+	/** 合并多轨道时下载失败的轨道数（仅合并路径；0 表示无缺失） */
+	mergeFailedTracks?: number;
 }
 
 /** 一次调用的用量统计（服务商未返回 usage 时为 null） */
@@ -277,7 +286,8 @@ export const DEFAULT_SETTINGS: AiSummarySettings = {
 	promptTemplate: DEFAULT_PROMPT_TEMPLATE,
 	outputDir: 'AI总结',
 	summaryLanguage: '中文',
-	subtitleLangPrefs: 'zh-CN, ai-zh, en',
+		subtitleLangPrefs: 'zh-CN, ai-zh, en',
+		subtitleMergeMode: 'off',
 	writeFrontmatter: true,
 	// 默认「询问」：检测到同视频已有总结时弹窗选择更新或另存（与拆分策略语义之前的表现一致）
 	conflictStrategy: 'ask',

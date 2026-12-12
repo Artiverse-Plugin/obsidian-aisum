@@ -57,6 +57,24 @@ export class BatchQueueState {
 		this.render();
 	}
 
+	/**
+	 * 从持久化数据恢复队列（跨会话续跑）：running 视为中断回退为 pending，
+	 * 其余状态原样保留（done 项可点击打开笔记，failed 项可重试）；非法条目丢弃。
+	 */
+	restore(items: readonly QueueItem[]): void {
+		this.items = items
+			.filter(
+				(item): item is QueueItem =>
+					!!item &&
+					typeof item === 'object' &&
+					typeof item.bvid === 'string' &&
+					item.bvid.trim() !== '' &&
+					(item.status === 'pending' || item.status === 'running' || item.status === 'done' || item.status === 'failed'),
+			)
+			.map((item) => ({ ...item, status: item.status === 'running' ? ('pending' as const) : item.status }));
+		this.render();
+	}
+
 	private render(): void {
 		this.onChange(this.items);
 	}

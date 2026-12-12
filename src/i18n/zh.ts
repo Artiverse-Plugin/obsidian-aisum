@@ -11,6 +11,8 @@ export const zh = {
 	cmdOpenView: '打开 AI 总结页面',
 	cmdClipboard: '总结剪贴板中的 Bilibili 链接',
 	cmdResummarizeNote: '重新总结当前笔记',
+	cmdLinksInNote: '批量总结当前笔记中的视频链接',
+	noticeNoLinksInNote: '当前笔记正文中没有找到视频链接',
 	noticeClipboardEmpty: '剪贴板中没有可用的链接',
 	noticeClipboardReadFail: '无法读取剪贴板，请手动粘贴',
 
@@ -104,6 +106,7 @@ export const zh = {
 	danmakuSectionHeader: '【以下是观众弹幕采样，仅作为观众反应的补充参考，不要当作视频内容或字幕】',
 	chaptersSectionHeader: '【以下是 UP 主标注的视频章节时间轴，可在「章节要点」中直接对齐使用；与字幕内容冲突时以字幕为准】',
 	danmakuFailedNote: '弹幕获取失败，本次总结未包含弹幕信息。',
+	mergeFailedTrackNote: '合并字幕时 {{count}} 条轨道下载失败已跳过。',
 	errDanmakuRequest: '弹幕获取失败',
 	errDanmakuEmpty: '弹幕内容为空（接口结构可能已变更，或视频没有弹幕）',
 
@@ -146,6 +149,9 @@ export const zh = {
 	// 最近总结面板
 	historyTitle: '最近总结',
 	historyCountTemplate: '共 {{count}} 条',
+	historySearchPlaceholder: '搜索标题或 BV 号',
+	historyTokensTemplate: '{{total}} tokens',
+	historyNoMatch: '无匹配条目',
 
 	// 手动转写模式
 	modeVideo: '视频链接',
@@ -162,6 +168,7 @@ export const zh = {
 	settingsProvidersDesc: '维护多套 API 配置快速切换；下方字段编辑仅作用于当前档案',
 	profileNew: '新建档案',
 	profileDelete: '删除当前档案',
+	profilePresetNone: '不绑定（保持当前预设）',
 	profileNewName: '档案',
 	noticeProfileLast: '至少保留一个档案',
 
@@ -298,6 +305,10 @@ export const zh = {
 	settingsSummaryLang: '总结语言',
 	settingsSummaryLangDesc: '生成总结使用的语言',
 	settingsSubtitlePrefs: '字幕语言优先级',
+	settingsSubtitleMerge: '字幕轨道合并',
+	settingsSubtitleMergeDesc: '开启后按语言优先级选取多条轨道，按时间轴对齐去重后合并总结（AI 字幕与人工字幕常互补）',
+	subtitleMergeOff: '关闭（单轨道）',
+	subtitleMergeOn: '合并多轨道',
 	settingsSubtitlePrefsDesc: '逗号分隔的语言代码，按优先级匹配；留空则使用第一条可用字幕',
 	settingsDanmaku: '弹幕辅助总结',
 	settingsDanmakuDesc: '拉取视频弹幕采样后作为补充材料提供给模型（实验性；弹幕仅作观众反应参考，不当作视频内容）',

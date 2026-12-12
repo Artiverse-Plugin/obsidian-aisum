@@ -425,30 +425,129 @@ export async function fetchSubtitleContent(track: SubtitleTrack, signal?: AbortS
 		throw new BilibiliError(`${t('errSubtitleDownload')}（HTTP ${status}）`);
 	}
 	const json = safeParseJson(rawText);
-	const rawLines = asArray(pick(json, 'body'));
-	if (rawLines.length === 0) {
+	const lines = parseSubtitleLines(json);
+	if (lines.length === 0) {
 		throw new BilibiliError(t('errSubtitleEmpty'));
 	}
+	return buildSubtitleResult(lines, track);
+}
 
-	type Line = { from: number; content: string };
-	const lines: Line[] = [];
+/** 解析字幕 JSON 为按时间排序的行列表（导出供合并与单元测试） */
+export function parseSubtitleLines(json: unknown): { from: number; content: string }[] {
+	const rawLines = asArray(pick(json, 'body'));
+	const lines: { from: number; content: string }[] = [];
 	for (const raw of rawLines) {
 		const record = asRecord(raw);
 		const content = asString(record?.content).trim();
 		if (!content) continue;
 		lines.push({ from: asNumber(record?.from), content });
 	}
-	if (lines.length === 0) {
-		throw new BilibiliError(t('errSubtitleEmpty'));
-	}
 	lines.sort((a, b) => a.from - b.from);
+	return lines;
+}
 
+/** 由解析行构造字幕结果（导出供合并路径复用） */
+export function buildSubtitleResult(lines: { from: number; content: string }[], track: SubtitleTrack): SubtitleResult {
 	const text = lines.map((line) => `[${formatSubtitleTimestamp(line.from)}] ${line.content}`).join('\n');
 	return {
 		text,
 		trackLan: track.lan,
 		trackDoc: track.lanDoc,
 		lineCount: lines.length,
+	};
+}
+
+/** 合并去重的时间窗口（秒）：时间接近且内容相同的行视为重复（AI 字幕与人工字幕常重叠） */
+const MERGE_DUP_WINDOW_SECONDS = 2;
+
+/**
+ * 多轨道按时间轴对齐合并：各轨道行先按「时间 + 轨道优先级」排序，
+ * 时间接近（窗口内）且内容相同的行去重；内容不同时都保留（如中英对照）。
+ * 轨道优先级即语言优先级——主轨道的行先落位，导出供单元测试。
+ */
+export function mergeSubtitleLines(
+	all: { from: number; content: string; order: number }[],
+	windowSeconds = MERGE_DUP_WINDOW_SECONDS,
+): string[] {
+	const sorted = [...all].sort((a, b) => a.from - b.from || a.order - b.order);
+	const out: { from: number; content: string }[] = [];
+	for (const line of sorted) {
+		const prev = out[out.length - 1];
+		if (prev && Math.abs(line.from - prev.from) <= windowSeconds && line.content === prev.content) continue;
+		out.push(line);
+	}
+	return out.map((line) => `[${formatSubtitleTimestamp(line.from)}] ${line.content}`);
+}
+
+/** 按语言优先级选出多条轨道用于合并（主轨道在前；导出供单元测试） */
+export function pickSubtitleTracksForMerge(tracks: SubtitleTrack[], langPrefs: string): SubtitleTrack[] {
+	if (tracks.length === 0) return [];
+	const prefs = langPrefs
+		.split(',')
+		.map((item) => item.trim().toLowerCase())
+		.filter((item) => item.length > 0);
+	const picked: SubtitleTrack[] = [];
+	const seen = new Set<string>();
+	// 先按偏好顺序精确匹配
+	for (const pref of prefs) {
+		const match = tracks.find((track) => track.lan.toLowerCase() === pref);
+		if (match && !seen.has(match.lan)) {
+			seen.add(match.lan);
+			picked.push(match);
+		}
+	}
+	// 再补充其余轨道（未在偏好中列出的语言也并入，保证不丢内容）
+	for (const track of tracks) {
+		if (!seen.has(track.lan)) {
+			seen.add(track.lan);
+			picked.push(track);
+		}
+	}
+	return picked;
+}
+
+/** 下载并按时间轴合并多条字幕轨道；返回合并文本与来源轨道信息 */
+export async function fetchMergedSubtitleContent(
+	tracks: SubtitleTrack[],
+	langPrefs: string,
+	signal?: AbortSignal,
+): Promise<SubtitleResult> {
+	const picked = pickSubtitleTracksForMerge(tracks, langPrefs);
+	if (picked.length === 0) {
+		throw new BilibiliError(t('errTrackPick'));
+	}
+	const all: { from: number; content: string; order: number }[] = [];
+	let failed = 0;
+	for (const [order, track] of picked.entries()) {
+		try {
+			const { status, text: rawText } = await fetchTextWithRetry(
+				track.url,
+				{ Referer: 'https://www.bilibili.com/' },
+				t('errSubtitleDownload'),
+				signal,
+			);
+			if (status < 200 || status >= 300) {
+				throw new BilibiliError(`${t('errSubtitleDownload')}（HTTP ${status}）`);
+			}
+			const json = safeParseJson(rawText);
+			for (const line of parseSubtitleLines(json)) all.push({ ...line, order });
+		} catch (error) {
+			if (error instanceof CancelledError) throw error;
+			// 单轨失败（如 404）不中断合并：其余轨道照常合并
+			failed++;
+		}
+	}
+	if (all.length === 0) {
+		throw new BilibiliError(t('errSubtitleEmpty'));
+	}
+	const lans = picked.map((track) => track.lan).join('+');
+	const docs = picked.map((track) => track.lanDoc).join(' / ');
+	return {
+		text: mergeSubtitleLines(all).join('\n'),
+		trackLan: lans,
+		trackDoc: docs,
+		lineCount: all.length,
+		mergeFailedTracks: failed,
 	};
 }
 
@@ -468,6 +567,7 @@ export function applyRequestedPage(resource: VideoResource, pageNumber?: number)
 /**
  * 按 BV 号获取视频 + 字幕轨道列表 + 选定字幕内容 + 视频看点（批量/单视频共用）。
  * 返回的 resource.meta 已按分P调整链接；pageNumber 仅单视频流程传入（批量队列按 BV 号组织，始终取 P1）。
+ * merge 为 true 且存在多条轨道时按时间轴合并多轨道（其余情况选单轨道）。
  */
 export async function fetchResourceByBvid(
 	bvid: string,
@@ -476,6 +576,7 @@ export async function fetchResourceByBvid(
 	onStage?: (stage: 'metadata' | 'subtitle') => void,
 	signal?: AbortSignal,
 	pageNumber?: number,
+	merge?: boolean,
 ): Promise<{ resource: VideoResource; subtitle: SubtitleResult; tracks: SubtitleTrack[]; chapters: VideoChapter[] }> {
 	onStage?.('metadata');
 	const fetched = await fetchVideoResource(bvid, cookie, signal);
@@ -491,7 +592,9 @@ export async function fetchResourceByBvid(
 	if (!track) {
 		throw new BilibiliError(t('errTrackPick'));
 	}
-	const subtitle = await fetchSubtitleContent(track, signal);
+	const subtitle = merge && tracks.length > 1
+		? await fetchMergedSubtitleContent(tracks, langPrefs, signal)
+		: await fetchSubtitleContent(track, signal);
 	return { resource, subtitle, tracks, chapters };
 }
 

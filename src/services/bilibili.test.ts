@@ -10,6 +10,9 @@ import {
 	parseBvidFromInput,
 	parsePageParam,
 	pickSubtitleTrack,
+	pickSubtitleTracksForMerge,
+	mergeSubtitleLines,
+	parseSubtitleLines,
 	toVideoMeta,
 	videoUrlForPage,
 	withPageMeta,
@@ -328,5 +331,61 @@ describe('extractJsonAfterMarker', () => {
 		expect(extractJsonAfterMarker('nothing here', 'm=')).toBeNull();
 		expect(extractJsonAfterMarker('m=[1,2]', 'm=')).toBeNull();
 		expect(extractJsonAfterMarker('m={"a":', 'm=')).toBeNull();
+	});
+});
+
+describe('parseSubtitleLines', () => {
+	it('过滤空行、按时间排序（导出供合并路径复用）', () => {
+		const lines = parseSubtitleLines({
+			body: [
+				{ from: 30, content: '  ' },
+				{ from: 5, content: '第一句' },
+				{ from: 12, content: '第二句' },
+			],
+		});
+		expect(lines).toEqual([
+			{ from: 5, content: '第一句' },
+			{ from: 12, content: '第二句' },
+		]);
+	});
+	it('非对象 / 空 body 返回空数组', () => {
+		expect(parseSubtitleLines(null)).toEqual([]);
+		expect(parseSubtitleLines({ body: [] })).toEqual([]);
+	});
+});
+
+describe('pickSubtitleTracksForMerge', () => {
+	it('按语言优先级选轨道，主轨道在前，其余轨道补充在后', () => {
+		const tracks = [track('zh-CN'), track('en'), track('ai-zh')];
+		const picked = pickSubtitleTracksForMerge(tracks, 'en, zh-CN');
+		expect(picked.map((item) => item.lan)).toEqual(['en', 'zh-CN', 'ai-zh']);
+	});
+	it('空轨道列表返回空数组', () => {
+		expect(pickSubtitleTracksForMerge([], 'zh-CN')).toEqual([]);
+	});
+});
+
+describe('mergeSubtitleLines', () => {
+	it('时间接近且内容相同的行去重（AI 与人工字幕重叠）', () => {
+		const out = mergeSubtitleLines([
+			{ from: 10, content: '同一句', order: 0 },
+			{ from: 11, content: '同一句', order: 1 },
+			{ from: 20, content: '另一句', order: 2 },
+		]);
+		expect(out).toEqual(['[00:10] 同一句', '[00:20] 另一句']);
+	});
+	it('时间接近但内容不同都保留（中英对照）', () => {
+		const out = mergeSubtitleLines([
+			{ from: 10, content: '同一句', order: 0 },
+			{ from: 11, content: 'same line', order: 1 },
+		]);
+		expect(out).toEqual(['[00:10] 同一句', '[00:11] same line']);
+	});
+	it('跨轨道按时间排序输出', () => {
+		const out = mergeSubtitleLines([
+			{ from: 30, content: 'B', order: 1 },
+			{ from: 5, content: 'A', order: 0 },
+		]);
+		expect(out).toEqual(['[00:05] A', '[00:30] B']);
 	});
 });

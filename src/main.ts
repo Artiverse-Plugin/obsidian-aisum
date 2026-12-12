@@ -4,10 +4,16 @@ import type { Locale } from './i18n/locale';
 import { AiSummarySettingTab } from './settings';
 import { migrateSettings } from './settings/migrate';
 import { extractTranscriptAppendix } from './services/markdown';
-import { parseAidFromInput, parseB23Code, parseBvidFromInput } from './services/bilibili';
+import {
+	parseAidFromInput,
+	parseBatchInputs,
+	parseB23Code,
+	parseBvidFromInput,
+} from './services/bilibili';
 import { SummaryView } from './views/SummaryView';
 import { DEFAULT_SETTINGS, VIEW_TYPE_AI_SUMMARY } from './types';
 import type { AiSummarySettings } from './types';
+import type { QueueItem } from './services/queue';
 
 /** 设置保存防抖间隔（毫秒）：合并设置页连续输入产生的多次磁盘写入 */
 const SETTINGS_SAVE_DEBOUNCE_MS = 500;
@@ -18,6 +24,8 @@ const SETTINGS_DATA_VERSION = 7;
 export default class AiSummaryPlugin extends Plugin {
 	settings: AiSummarySettings = { ...DEFAULT_SETTINGS };
 	private saveTimer: number | null = null;
+	/** 批量队列持久化条目（跨会话续跑；随 data.json 的 queue 键保存） */
+	private queueItems: QueueItem[] = [];
 	/** 设置页实例引用：外部设置变更时同步重渲染 */
 	private settingsTab?: AiSummarySettingTab;
 	/** 语言切换监听：总结视图注册重建回调，切换后即时刷新静态文案 */
@@ -100,6 +108,19 @@ export default class AiSummaryPlugin extends Plugin {
 			},
 		});
 
+		// 从当前笔记正文中提取全部视频链接（BV / b23 短链 / av 号），批量总结
+		this.addCommand({
+			id: 'summarize-links-in-note',
+			name: t('cmdLinksInNote'),
+			checkCallback: (checking: boolean) => {
+				const activeFile = this.app.workspace.getActiveFile();
+				if (!activeFile || activeFile.extension !== 'md') return false;
+				if (checking) return true;
+				void this.summarizeLinksInNote(activeFile);
+				return true;
+			},
+		});
+
 		// 外部入口：obsidian://bilibili-aisum?input=<视频链接或 BV 号>
 		// 可配合浏览器书签脚本（bookmarklet）一键把当前页送入总结
 		this.registerObsidianProtocolHandler('bilibili-aisum', (params) => {
@@ -119,7 +140,7 @@ export default class AiSummaryPlugin extends Plugin {
 		if (this.saveTimer !== null) {
 			window.clearTimeout(this.saveTimer);
 			this.saveTimer = null;
-			void this.saveData({ ...this.settings, version: SETTINGS_DATA_VERSION });
+			void this.saveData({ ...this.settings, version: SETTINGS_DATA_VERSION, queue: this.queueItems });
 		}
 	}
 
@@ -140,6 +161,17 @@ export default class AiSummaryPlugin extends Plugin {
 		await this.activateSummaryView();
 		const view = this.app.workspace.getLeavesOfType(VIEW_TYPE_AI_SUMMARY)[0]?.view;
 		if (view instanceof SummaryView) view.runWithInput(input);
+	}
+
+	/** 从当前笔记正文中提取全部视频链接（BV / b23 短链 / av 号），交给批量总结 */
+	private async summarizeLinksInNote(file: TFile): Promise<void> {
+		const content = await this.app.vault.cachedRead(file);
+		const links = parseBatchInputs(content).join('\n');
+		if (!links) {
+			new Notice(t('noticeNoLinksInNote'));
+			return;
+		}
+		await this.openSummaryWithInput(links);
 	}
 
 	/** Obsidian Sync 等外部修改 data.json 时重读设置，避免内存态覆盖外部变更 */
@@ -214,7 +246,20 @@ export default class AiSummaryPlugin extends Plugin {
 		const storedRecord: Record<string, unknown> = { ...(stored ?? {}) };
 		// version 字段由保存层写入与管理，不进入运行时设置对象
 		delete storedRecord.version;
+		// 批量队列随 data.json 保存（跨会话续跑）；非法条目由队列状态机恢复时过滤
+		this.queueItems = Array.isArray(stored?.queue) ? (stored.queue as QueueItem[]) : [];
 		this.settings = migrateSettings(storedRecord, storedVersion);
+	}
+
+	/** 队列持久化条目（视图构造编排层时注入，恢复跨会话队列） */
+	get persistedQueue(): readonly QueueItem[] {
+		return this.queueItems;
+	}
+
+	/** 队列变化：更新内存条目并随下一次设置写入落盘（防抖由 saveSettings 统一管理） */
+	persistQueue(items: readonly QueueItem[]): void {
+		this.queueItems = [...items];
+		void this.saveSettings();
 	}
 
 	/** 保存设置：防抖合并短时间内的连续修改，减少磁盘写入；写入时附带数据版本号 */
@@ -222,7 +267,7 @@ export default class AiSummaryPlugin extends Plugin {
 		if (this.saveTimer !== null) window.clearTimeout(this.saveTimer);
 		this.saveTimer = window.setTimeout(() => {
 			this.saveTimer = null;
-			void this.saveData({ ...this.settings, version: SETTINGS_DATA_VERSION });
+			void this.saveData({ ...this.settings, version: SETTINGS_DATA_VERSION, queue: this.queueItems });
 		}, SETTINGS_SAVE_DEBOUNCE_MS);
 		// 内存态此刻已更新即可通知：监听方只读取设置，不依赖磁盘落盘（落盘由上方防抖合并）
 		this.notifySettingsChange();

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CancelledError } from '../utils/net';
-import { resolveBatchBvids, runBatchQueue } from './queue';
+import { BatchQueueState, resolveBatchBvids, runBatchQueue } from './queue';
 import { resolveBvid } from './bilibili';
 
 vi.mock('./bilibili', async (importOriginal) => ({
@@ -105,5 +105,39 @@ describe('runBatchQueue', () => {
 		);
 		expect(result.ok).toBe(1);
 		expect(result.failures.map((failure) => failure.bvid).sort()).toEqual(['b', 'c']);
+	});
+});
+
+describe('BatchQueueState.restore（跨会话恢复）', () => {
+	it('running 回退为 pending，其余状态原样保留', () => {
+		const state = new BatchQueueState(() => undefined);
+		state.restore([
+			{ bvid: 'a', status: 'pending' },
+			{ bvid: 'b', status: 'running' },
+			{ bvid: 'c', status: 'done', notePath: 'AI总结/c.md' },
+			{ bvid: 'd', status: 'failed', message: '失败原因' },
+		]);
+		expect(state.list.map((item) => item.status)).toEqual(['pending', 'pending', 'done', 'failed']);
+		expect(state.list[2]?.notePath).toBe('AI总结/c.md');
+		expect(state.list[3]?.message).toBe('失败原因');
+	});
+
+	it('非法条目（空 bvid / 未知状态）被丢弃', () => {
+		const state = new BatchQueueState(() => undefined);
+		state.restore([
+			{ bvid: '', status: 'pending' },
+			{ bvid: 'a', status: 'bogus' as never },
+			{ bvid: 'b', status: 'pending' },
+		]);
+		expect(state.list.map((item) => item.bvid)).toEqual(['b']);
+	});
+
+	it('恢复后 failedBvids 可供重试入口使用', () => {
+		const state = new BatchQueueState(() => undefined);
+		state.restore([
+			{ bvid: 'a', status: 'done' },
+			{ bvid: 'b', status: 'failed', message: 'x' },
+		]);
+		expect(state.failedBvids()).toEqual(['b']);
 	});
 });

@@ -129,6 +129,20 @@ export const SETTING_SECTIONS: {
 			{ nameKey: 'settingsSummaryLang', descKey: 'settingsSummaryLangDesc', build: buildSummaryLang },
 			{ nameKey: 'settingsSubtitlePrefs', descKey: 'settingsSubtitlePrefsDesc', build: buildSubtitlePrefs },
 			{
+				nameKey: 'settingsSubtitleMerge',
+				descKey: 'settingsSubtitleMergeDesc',
+				build: dropdownRow(
+					() => [
+						{ value: 'off', label: t('subtitleMergeOff') },
+						{ value: 'merge', label: t('subtitleMergeOn') },
+					],
+					(settings) => settings.subtitleMergeMode,
+					(settings, value) => {
+						settings.subtitleMergeMode = value === 'merge' ? 'merge' : 'off';
+					},
+				),
+			},
+			{
 				nameKey: 'settingsDanmaku',
 				descKey: 'settingsDanmakuDesc',
 				build: toggleRow(

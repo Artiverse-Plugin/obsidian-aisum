@@ -19,7 +19,7 @@ export function applyToActiveProfile(plugin: AiSummaryPlugin, apply: (profile: P
 	if (profile) apply(profile);
 }
 
-/** 切换档案：把档案值镜像到顶层字段（含采样参数、自定义请求参数与兼容模式） */
+/** 切换档案：把档案值镜像到顶层字段（含采样参数、自定义请求参数与兼容模式）；绑定预设时同步切换提示词预设 */
 export function switchProvider(plugin: AiSummaryPlugin, name: string, rerender: Rerender): void {
 	const profile = plugin.settings.providers.find((candidate) => candidate.name === name);
 	if (!profile) return;
@@ -33,6 +33,13 @@ export function switchProvider(plugin: AiSummaryPlugin, name: string, rerender: 
 	settings.timeoutSeconds = profile.timeoutSeconds;
 	settings.extraBody = profile.extraBody;
 	settings.compatMode = profile.compatMode;
+	// 绑定预设存在且仍有效时同步切换；预设被删或未绑定时保持当前预设
+	const bound = profile.promptPreset;
+	if (typeof bound === 'string' && settings.promptPresets.some((preset) => preset.name === bound)) {
+		settings.activePromptPreset = bound;
+		const preset = settings.promptPresets.find((candidate) => candidate.name === bound);
+		if (preset) settings.promptTemplate = preset.template;
+	}
 	void plugin.saveSettings();
 	rerender();
 }

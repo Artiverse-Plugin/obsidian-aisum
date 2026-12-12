@@ -92,6 +92,8 @@ export async function runBatchItemFlow(
 		settings.subtitleLangPrefs,
 		(stage) => deps.setStage(stage, progress),
 		signal,
+		undefined,
+		settings.subtitleMergeMode === 'merge',
 	);
 	// 条目数据只放进本地上下文：并发批量中其他条目也在跑，写共享字段会互相覆盖
 	const notes: string[] = [];

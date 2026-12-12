@@ -90,6 +90,11 @@ export function composeSummaryMarkdown(title: string, summary: string): string {
 	return `# ${title.trim()}\n\n${body}`;
 }
 
+/** 千分位格式化 token 数（页面统计与历史汇总用；笔记正文沿用原始数字） */
+export function formatCount(value: number): string {
+	return value.toLocaleString();
+}
+
 /** 文件冲突时间戳后缀：YYYYMMDD-HHmmss */
 export function timestampSuffix(d: Date): string {
 	const hh = String(d.getHours()).padStart(2, '0');

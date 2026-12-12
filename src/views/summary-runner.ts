@@ -20,6 +20,7 @@ import { CancelledError } from '../utils/net';
 import { describeError, formatError, linkifyTimestamps } from '../utils/text';
 import {
 	BilibiliError,
+	fetchMergedSubtitleContent,
 	fetchResourceByBvid,
 	fetchSubtitleContent,
 	fetchSubtitleTracks,
@@ -87,6 +88,10 @@ export interface SummaryRunnerHost {
 	copyToClipboard: (text: string) => Promise<void>;
 	/** 在新标签页打开笔记 */
 	openNote: (path: string) => Promise<void>;
+	/** 跨会话恢复的队列条目（插件 data.json 持久化）；为空表示无历史队列 */
+	persistedQueue?: readonly QueueItem[];
+	/** 队列变化时的持久化回调（写入插件 data.json，跨会话续跑） */
+	onQueuePersist?: (items: readonly QueueItem[]) => void;
 }
 
 /** 编排层向视图发出的事件；视图据此更新页面，不参与流程决策 */
@@ -148,7 +153,15 @@ export class SummaryRunner {
 	constructor(host: SummaryRunnerHost, events: SummaryRunnerEvents = {}) {
 		this.host = host;
 		this.events = events;
-		this.queueState = new BatchQueueState((items) => this.events.onQueue?.(items));
+		this.queueState = new BatchQueueState((items) => {
+			this.events.onQueue?.(items);
+			// 持久化供跨会话续跑：running 状态在恢复时回退为 pending，不落盘中间态
+			host.onQueuePersist?.(items.filter((item) => item.status !== 'running'));
+		});
+		// 跨会话恢复的队列：done 保留笔记路径、failed 保留原因，运行中的任务回退为待处理
+		if (host.persistedQueue && host.persistedQueue.length > 0) {
+			this.queueState.restore(host.persistedQueue);
+		}
 	}
 
 	get busy(): boolean {
@@ -253,11 +266,17 @@ export class SummaryRunner {
 			if (tracks.length === 0) {
 				throw new BilibiliError(t('errPageNoSubtitle'));
 			}
-			const picked = pickSubtitleTrack(tracks, settings.subtitleLangPrefs);
-			if (!picked) {
-				throw new BilibiliError(t('errTrackPick'));
+			let picked = pickSubtitleTrack(tracks, settings.subtitleLangPrefs);
+			let subtitle: SubtitleResult;
+			if (settings.subtitleMergeMode === 'merge' && tracks.length > 1) {
+				subtitle = await fetchMergedSubtitleContent(tracks, settings.subtitleLangPrefs, signal);
+				picked = null;
+			} else {
+				if (!picked) {
+					throw new BilibiliError(t('errTrackPick'));
+				}
+				subtitle = await fetchSubtitleContent(picked, signal);
 			}
-			const subtitle = await fetchSubtitleContent(picked, signal);
 			// 链接按新分P重建（落到该分P而不是 P1）；可对已调整过的元数据重复调用
 			const context: RunContext = {
 				meta: withPageMeta(source, page),
@@ -442,6 +461,7 @@ export class SummaryRunner {
 			(stage) => this.setStage(stage),
 			signal,
 			pageNumber,
+			settings.subtitleMergeMode === 'merge',
 		);
 		const notes: string[] = [];
 		const context = this.contextForResource(resource, tracks, chapters);
@@ -526,6 +546,10 @@ export class SummaryRunner {
 					total: outcome.usage.totalTokens,
 				}),
 			);
+		}
+		// 合并多轨道时部分轨道下载失败：如实说明跳过的轨道数
+		if (subtitle.mergeFailedTracks) {
+			notes.push(t('mergeFailedTrackNote', { count: subtitle.mergeFailedTracks }));
 		}
 
 		// 时间戳跳转链接：超出被总结内容时长的时间戳不转换。多P视频按该分P自身的时长过滤，

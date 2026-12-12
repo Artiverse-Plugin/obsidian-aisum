@@ -13,6 +13,8 @@ export const en: Messages = {
 	cmdOpenView: 'Open AI summary view',
 	cmdClipboard: 'Summarize Bilibili link from clipboard',
 	cmdResummarizeNote: 'Re-summarize the current note',
+	cmdLinksInNote: 'Batch-summarize video links in the current note',
+	noticeNoLinksInNote: 'No video links found in the current note',
 	noticeClipboardEmpty: 'No usable link found in the clipboard',
 	noticeClipboardReadFail: 'Could not read the clipboard; paste the link manually',
 
@@ -112,6 +114,7 @@ export const en: Messages = {
 	chaptersSectionHeader:
 		'[Below is the uploader-provided video chapter timeline; you may align the chapter notes section with it directly. When it conflicts with the subtitles, follow the subtitles]',
 	danmakuFailedNote: 'Failed to fetch danmaku; this summary does not include danmaku information.',
+	mergeFailedTrackNote: '{{count}} subtitle track(s) failed to download during merge and were skipped.',
 	errDanmakuRequest: 'Failed to fetch danmaku',
 	errDanmakuEmpty: 'Danmaku content is empty (the API structure may have changed, or the video has none)',
 
@@ -125,6 +128,9 @@ export const en: Messages = {
 	// Session history → Recent summaries
 	historyTitle: 'Recent summaries',
 	historyCountTemplate: '{{count}} entries',
+	historySearchPlaceholder: 'Search title or BV',
+	historyTokensTemplate: '{{total}} tokens',
+	historyNoMatch: 'No matching entries',
 
 	// Batch queue panel
 	queueTitle: 'Batch queue',
@@ -172,6 +178,7 @@ export const en: Messages = {
 		'Maintain multiple API configurations for quick switching; editing the fields below only affects the active profile',
 	profileNew: 'New profile',
 	profileDelete: 'Delete active profile',
+	profilePresetNone: 'Unbound (keep current preset)',
 	profileNewName: 'Profile',
 	noticeProfileLast: 'Keep at least one profile',
 
@@ -314,6 +321,11 @@ export const en: Messages = {
 	settingsSummaryLang: 'Summary language',
 	settingsSummaryLangDesc: 'Language for the generated summary',
 	settingsSubtitlePrefs: 'Subtitle language priority',
+	settingsSubtitleMerge: 'Subtitle track merging',
+	settingsSubtitleMergeDesc:
+		'When enabled, picks multiple tracks by language priority and merges them (deduped by timeline) for summarization; AI and human tracks are often complementary',
+	subtitleMergeOff: 'Off (single track)',
+	subtitleMergeOn: 'Merge tracks',
 	settingsSubtitlePrefsDesc:
 		'Comma-separated language codes by priority; empty = first available track',
 	settingsDanmaku: 'Danmaku-assisted summary',

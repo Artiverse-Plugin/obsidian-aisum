@@ -138,6 +138,9 @@ export class SummaryView extends ItemView {
 		return {
 			app: this.app,
 			settings: () => this.plugin.settings,
+			// 跨会话队列：data.json 持久化的条目在编排层构造时恢复
+			persistedQueue: this.plugin.persistedQueue,
+			onQueuePersist: (items) => this.plugin.persistQueue(items),
 			askExistingSummary: (latestPath, count, allowApplyAll) =>
 				askExistingSummary(this.app, latestPath, count, {
 					allowApplyAll,

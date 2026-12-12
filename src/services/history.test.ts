@@ -78,3 +78,17 @@ describe('getRecentSummaries', () => {
 		expect(await getRecentSummaries(app.app, 0)).toHaveLength(1);
 	});
 });
+
+describe('getRecentSummaries（token 用量）', () => {
+	it('读取 frontmatter tokens_total 供面板汇总；缺省为 null', async () => {
+		const usage = { promptTokens: 100, completionTokens: 50, totalTokens: 150 };
+		const app = createStubApp([
+			{ path: 'a/带用量.md', content: buildMarkdown({ ...meta, bvid: 'BV1aaaaaaaaa' }, '正文', DEFAULT_SETTINGS, [], { usage }) },
+			{ path: 'a/无用量.md', content: note('BV1bbbbbbbbb', '无用量') },
+		]);
+		const entries = await getRecentSummaries(app.app, 10);
+		const withUsage = entries.find((entry) => entry.path === 'a/带用量.md');
+		expect(withUsage?.tokensTotal).toBe(150);
+		expect(entries.find((entry) => entry.path === 'a/无用量.md')?.tokensTotal).toBeNull();
+	});
+});

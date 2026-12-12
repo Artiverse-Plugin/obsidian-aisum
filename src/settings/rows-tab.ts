@@ -60,6 +60,22 @@ export function buildProviderManager(setting: Setting, tab: AiSummarySettingTab)
 			deleteProvider(tab.plugin, () => tab.rerender());
 		}),
 	);
+	// 预设绑定：切换到该档案时同步切换提示词预设；「不绑定」保持当前预设
+	setting.addDropdown((dropdown) => {
+		dropdown.addOption('', t('profilePresetNone'));
+		for (const preset of tab.plugin.settings.promptPresets) {
+			dropdown.addOption(preset.name, preset.name);
+		}
+		const active = tab.plugin.settings.providers.find(
+			(profile) => profile.name === tab.plugin.settings.activeProvider,
+		);
+		dropdown.setValue(active?.promptPreset ?? '').onChange((value) => {
+			applyToActiveProfile(tab.plugin, (profile) => {
+				profile.promptPreset = value === '' ? null : value;
+			});
+			void tab.plugin.saveSettings();
+		});
+	});
 }
 
 export function buildModel(setting: Setting, tab: AiSummarySettingTab): void {

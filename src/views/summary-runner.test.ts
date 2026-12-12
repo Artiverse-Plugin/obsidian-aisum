@@ -177,7 +177,7 @@ describe('SummaryRunner：单视频与手动转写', () => {
 		fetchResourceMock.mockImplementation(async () => multi);
 		const h = harness();
 		await h.runner.run(videoRequest(`https://www.bilibili.com/video/${A}?p=2`));
-		expect(fetchResourceMock).toHaveBeenCalledWith(A, '', 'zh-CN, ai-zh, en', expect.anything(), expect.any(AbortSignal), 2);
+		expect(fetchResourceMock).toHaveBeenCalledWith(A, '', 'zh-CN, ai-zh, en', expect.anything(), expect.any(AbortSignal), 2, false);
 		expect(h.runner.result?.meta.url).toBe(`https://www.bilibili.com/video/${A}/?p=2`);
 		expect(h.runner.context).toMatchObject({ activePageCid: 13, page: { page: 2 } });
 	});
