@@ -6,6 +6,8 @@ export interface HistoryEntry {
 	title: string;
 	bvid: string;
 	path: string;
+	/** UP 主（frontmatter author；缺失为空串，供按作者分组） */
+	author: string;
 	/** 笔记最后修改时间（Unix 毫秒），供面板展示日期 */
 	updated: number;
 	/** 笔记 frontmatter tokens_total（服务商未返回用量时为 null），供面板汇总 */
@@ -32,7 +34,9 @@ export async function getRecentSummaries(app: App, limit: number): Promise<Histo
 				: file.basename;
 		// tokens_total 为 Dataview 可聚合的数值字段；服务商未返回用量时缺省
 		const tokensTotal = typeof frontmatter.tokens_total === 'number' ? frontmatter.tokens_total : null;
-		entries.push({ title, bvid, path: file.path, updated: file.stat.mtime, tokensTotal });
+		// author 用于按 UP 主分组；缺失为空串（旧笔记可能没有该字段）
+		const author = typeof frontmatter.author === 'string' ? frontmatter.author.trim() : '';
+		entries.push({ title, bvid, path: file.path, author, updated: file.stat.mtime, tokensTotal });
 	}
 	entries.sort((a, b) => b.updated - a.updated);
 	return entries.slice(0, Math.max(1, limit));

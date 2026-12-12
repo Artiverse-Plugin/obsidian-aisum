@@ -164,6 +164,10 @@ export const zh = {
 	historySearchPlaceholder: '搜索标题或 BV 号',
 	historySortTime: '按时间排序',
 	historySortTokens: '按用量排序',
+	historyGroupAuthor: '按作者分组',
+	historyGroupAuthorTip: '同一 UP 主的总结聚合为一组（作者取自笔记 frontmatter）',
+	historyGroupCountTemplate: '{{count}} 条',
+	historyUnknownAuthor: '未知作者',
 	historyTokensTemplate: '{{total}} tokens',
 	historyNoMatch: '无匹配条目',
 

@@ -139,6 +139,10 @@ export const en: Messages = {
 	historySearchPlaceholder: 'Search title or BV',
 	historySortTime: 'Sort by time',
 	historySortTokens: 'Sort by usage',
+	historyGroupAuthor: 'Group by author',
+	historyGroupAuthorTip: 'Aggregate summaries of the same uploader into groups (author from note frontmatter)',
+	historyGroupCountTemplate: '{{count}} entries',
+	historyUnknownAuthor: 'Unknown author',
 	historyTokensTemplate: '{{total}} tokens',
 	historyNoMatch: 'No matching entries',
 

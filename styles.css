@@ -1128,6 +1128,33 @@ a.aisum-meta-title:hover {
 	padding: 14px 16px 6px;
 }
 
+/* 按作者分组：组头（作者名 + 条数），组内条目缩进 */
+.aisum-history-group-head {
+	align-items: baseline;
+	display: flex;
+	gap: 8px;
+	font-size: var(--font-ui-small);
+	font-weight: 600;
+	margin-top: 10px;
+}
+
+.aisum-history-group-head:first-child {
+	margin-top: 0;
+}
+
+.aisum-history-group-name {
+	color: var(--text-normal);
+}
+
+.aisum-history-group-count {
+	color: var(--text-muted);
+	font-weight: 400;
+}
+
+.aisum-history-group .aisum-history-item {
+	padding-left: 12px;
+}
+
 .aisum-history-item {
 	align-items: center;
 	background: none;
