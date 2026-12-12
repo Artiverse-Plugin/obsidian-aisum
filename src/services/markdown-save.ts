@@ -65,12 +65,20 @@ const existingSummaryIndex = new Map<string, TFile[]>();
 let existingSummaryApp: App | null = null;
 let existingSummaryFingerprint = '';
 
-/** 计算 vault 指纹：Markdown 文件数与 mtime 总和；任何写入都会使其变化 */
+/** 计算 vault 指纹：文件数、路径集合哈希与 mtime 总和 / 最大值；任何写入都会使其变化。
+ * 路径集合哈希消除「文件数 + mtime 总和」碰撞窗口（如 Sync 同时写入多文件且 mtime 相同秒级粒度）。 */
 function vaultFingerprint(app: App): string {
 	let total = 0;
+	let maxMtime = 0;
+	let pathHash = 0;
 	const files = app.vault.getMarkdownFiles();
-	for (const file of files) total += file.stat.mtime;
-	return `${files.length}:${total}`;
+	for (const file of files) {
+		total += file.stat.mtime;
+		maxMtime = Math.max(maxMtime, file.stat.mtime);
+		// 简单 FNV-1a 变体：路径字符码累加，足以区分不同文件集合
+		for (let i = 0; i < file.path.length; i++) pathHash = (pathHash * 31 + file.path.charCodeAt(i)) | 0;
+	}
+	return `${files.length}:${pathHash}:${total}:${maxMtime}`;
 }
 
 /** 全量重建检索索引：一次遍历建立全部 bvid 的条目（伴生字幕文件排除），并记录新指纹 */
