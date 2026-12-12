@@ -50,7 +50,7 @@ export const zh = {
 	statusSegmentTemplate: '（分段 {{current}}/{{total}}）',
 	statusMergeTemplate: '（要点压缩 {{current}}/{{total}}）',
 	statusFinalizing: '（汇总生成中）',
-	costEstimateTemplate: '字幕较长：本次将分 {{chunks}} 段提炼要点并汇总，会发起多次模型调用',
+	costEstimateTemplate: '字幕较长：本次将分 {{chunks}} 段提炼要点并汇总，约 {{calls}} 次模型调用（每段提炼 + 汇总）',
 	statusDoneFull: '总结完成',
 	statusSavedTemplate: '总结完成，已保存到 {{path}}',
 	statusCancelledSave: '总结完成（已取消保存）',

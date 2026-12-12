@@ -48,10 +48,11 @@ export async function summarizeAndFinishFlow(
 ): Promise<SaveOutcome | null> {
 	const { meta, page } = context;
 	const settings = deps.settings();
-	// 长字幕成本预估：预估分段数明显大于 1 时，提前告知本次将发起多次模型调用（每段提炼 + 汇总）
+	// 长字幕成本预估：预估分段数明显大于 1 时，提前告知本次将发起的模型调用次数
+	// （分段提炼 estimatedChunks 次 + 汇总 1 次；要点合并后仍超限时还会叠加压缩调用）
 	const estimatedChunks = splitTranscript(subtitle.text, settings.chunkCharLimit).length;
 	if (estimatedChunks > 5) {
-		deps.notify(t('costEstimateTemplate', { chunks: estimatedChunks }));
+		deps.notify(t('costEstimateTemplate', { calls: estimatedChunks + 1, chunks: estimatedChunks }));
 	}
 	const useStreamPreview = settings.streamOutput && !(deps.isBatchRun() && deps.effectiveConcurrency() > 1);
 	const outcome = await summarizeVideo(settings, meta, subtitle.text, {

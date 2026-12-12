@@ -117,7 +117,7 @@ function harness(settings: Partial<AiSummarySettings> = {}, existing: VideoMeta[
 		openNote: vi.fn(async () => undefined),
 	};
 	const runner = new SummaryRunner(host, events);
-	return { runner, host, ask, app, events, stages, results, errors, busy, stream, batchModes };
+	return { runner, host, ask, notify: host.notify, app, events, stages, results, errors, busy, stream, batchModes };
 }
 
 beforeEach(() => {
@@ -161,6 +161,24 @@ describe('SummaryRunner：单视频与手动转写', () => {
 		expect(h.app.file(notePath(A))?.content).toContain(`关于 ${A} 的总结`);
 		expect(h.host.openNote).toHaveBeenCalledWith(notePath(A));
 		expect(h.runner.busy).toBe(false);
+	});
+
+	it('长字幕：总结开始前给出成本预估通知（分段数 + 预估调用次数）', async () => {
+		const long = fetched(A);
+		// 默认 chunkCharLimit 6000：生成约 48000 字符的长字幕 → 8 段 > 5，触发预估通知
+		long.subtitle = {
+			...long.subtitle,
+			text: Array.from({ length: 3000 }, (_, index) => `[00:${String(index % 60).padStart(2, '0')}] 第 ${index} 句长字幕内容`).join('\n'),
+		};
+		fetchResourceMock.mockImplementation(async () => long);
+		const h = harness();
+		await h.runner.run(videoRequest(A));
+		// 长字幕触发预估通知（保存成功另有一次通知，按内容筛选）
+		const calls = (h.host.notify as unknown as { mock: { calls: [string, number?][] } }).mock.calls;
+		const message = calls.find(([text]) => /分 \d+ 段提炼要点并汇总/.test(text))?.[0] ?? '';
+		expect(message).toMatch(/分 \d+ 段提炼要点并汇总/);
+		const segments = Number(/分 (\d+) 段/.exec(message)?.[1]);
+		expect(message).toContain(`${segments + 1} 次模型调用`);
 	});
 
 	it('带 ?p= 的链接：把分P序号交给资源获取，并采用返回资源的 cid 与链接', async () => {
