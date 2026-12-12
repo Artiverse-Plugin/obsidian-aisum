@@ -8,7 +8,7 @@ import type { HistoryEntry } from '../services/history';
 import { askExistingSummary } from '../ui/ConfirmModal';
 import { VIEW_TYPE_AI_SUMMARY } from '../types';
 import type { SubtitleResult, SummaryResult, SummaryStage, SubtitleTrack, VideoMeta, VideoPage } from '../types';
-import { composeSummaryMarkdown, describeError } from '../utils/text';
+import { composeSummaryMarkdown, formatError } from '../utils/text';
 import { HistoryPanelView } from './history-panel';
 import { MetaCardView } from './meta-card';
 import { QueuePanelView } from './queue-panel';
@@ -47,6 +47,9 @@ function metaCardKey(meta: VideoMeta, subtitle: SubtitleResult): string {
 
 /** 流式预览的刷新间隔（毫秒）：避免每个增量都触发 DOM 更新 */
 const STREAM_RENDER_INTERVAL_MS = 200;
+
+/** 历史面板刷新的防抖间隔（毫秒）：合并保存、语言切换等连续触发的全库扫描 */
+const HISTORY_REFRESH_DEBOUNCE_MS = 300;
 
 /**
  * “AI 总结”独立页面视图：只负责页面结构、事件绑定与状态呈现。
@@ -112,7 +115,7 @@ export class SummaryView extends ItemView {
 		// 同一视图实例可能被再次打开：编排层只建一次，进行中的任务与已有结果得以延续
 		this.runner ??= new SummaryRunner(this.createHost(), this.createEvents());
 		this.render();
-		void this.refreshHistory();
+		this.scheduleHistoryRefresh();
 		// 语言切换后重建静态文案并恢复结果展示；视图关闭时注销监听
 		this.unregisterLocaleChange = this.plugin.onLocaleChange(() => this.refreshLocale());
 		// 外观类设置（强调色 / 封面 / 历史面板）修改后即时生效，无需重开页面
@@ -122,6 +125,10 @@ export class SummaryView extends ItemView {
 	async onClose(): Promise<void> {
 		this.unregisterLocaleChange?.();
 		this.unregisterSettingsChange?.();
+		if (this.historyRefreshTimer !== null) {
+			window.clearTimeout(this.historyRefreshTimer);
+			this.historyRefreshTimer = null;
+		}
 		this.contentEl.empty();
 		this.queuePanel = null;
 	}
@@ -178,7 +185,7 @@ export class SummaryView extends ItemView {
 			onQueue: (items) => this.queuePanel?.render(items),
 			onBatchMode: (batch) => this.dom.stepper.setBatchMode(batch),
 			onTaskStart: () => this.dom.stepper.reset(),
-			onHistoryStale: () => void this.refreshHistory(),
+			onHistoryStale: () => this.scheduleHistoryRefresh(),
 		};
 	}
 
@@ -266,7 +273,7 @@ export class SummaryView extends ItemView {
 		if (this.runner.busy) this.setBusy(true);
 		if (this.runner.currentStage !== 'idle') this.setStatus(this.runner.currentStage, this.runner.currentStageDetail);
 		if (!this.runner.busy && this.runner.result) void this.showResult();
-		void this.refreshHistory();
+		this.scheduleHistoryRefresh();
 	}
 
 	/** 外观类设置变更后同步页面：仅在取值变化时重绘对应区域，并刷新展开中的快捷设置 */
@@ -286,7 +293,7 @@ export class SummaryView extends ItemView {
 		}
 		if (settings.showHistory !== this.appliedShowHistory) {
 			this.appliedShowHistory = settings.showHistory;
-			void this.refreshHistory();
+			this.scheduleHistoryRefresh();
 		}
 		this.quickSettings.refresh();
 	}
@@ -457,8 +464,22 @@ export class SummaryView extends ItemView {
 		}
 	}
 
+	/** 历史刷新的防抖计时：连续操作（保存、语言切换、设置变更）合并为一次全库扫描 */
+	private historyRefreshTimer: number | null = null;
+
+	/** 防抖调度历史刷新：窗口内的多次触发只执行最后一次 */
+	private scheduleHistoryRefresh(): void {
+		if (this.historyRefreshTimer !== null) window.clearTimeout(this.historyRefreshTimer);
+		this.historyRefreshTimer = window.setTimeout(() => {
+			this.historyRefreshTimer = null;
+			void this.refreshHistory();
+		}, HISTORY_REFRESH_DEBOUNCE_MS);
+	}
+
 	/** 从 vault 派生并渲染最近总结历史（跨会话可用；条目数与是否显示由设置控制） */
 	private async refreshHistory(): Promise<void> {
+		// 视图已关闭：不再向已脱离容器的面板渲染
+		if (!this.contentEl.isConnected) return;
 		try {
 			if (!this.plugin.settings.showHistory) {
 				this.historyPanel.render([]);
@@ -508,7 +529,7 @@ export class SummaryView extends ItemView {
 			);
 			new Notice(t('noticeAnkiSaved', { path }));
 		} catch (error) {
-			new Notice(`${t('errAnkiPrefix')}${describeError(error)}`, 8000);
+			new Notice(formatError('errAnkiPrefix', error), 8000);
 		} finally {
 			this.exporting = false;
 			this.syncResultTools();

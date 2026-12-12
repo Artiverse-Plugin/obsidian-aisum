@@ -5,6 +5,7 @@ import {
 	formatDate,
 	formatDateTime,
 	formatDuration,
+	formatError,
 	formatShortDateTime,
 	formatSubtitleTimestamp,
 	linkifyTimestamps,
@@ -157,6 +158,16 @@ describe('formatShortDateTime', () => {
 	it('按本地时间输出到分钟；无效日期返回空串', () => {
 		expect(formatShortDateTime(new Date(2024, 0, 15, 9, 5, 3))).toBe('2024-01-15 09:05');
 		expect(formatShortDateTime(new Date(Number.NaN))).toBe('');
+	});
+});
+
+describe('formatError', () => {
+	it('Error 实例：前缀 + 消息', () => {
+		expect(formatError('errSavePrefix', new Error('磁盘写入失败'))).toBe('保存失败：磁盘写入失败');
+	});
+	it('字符串与未知值：统一转为可展示文本', () => {
+		expect(formatError('errSavePrefix', '网络中断')).toBe('保存失败：网络中断');
+		expect(formatError('errSavePrefix', { code: 500 })).toBe('保存失败：{"code":500}');
 	});
 });
 

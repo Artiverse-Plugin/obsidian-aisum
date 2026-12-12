@@ -17,7 +17,7 @@ import type {
 	VideoPage,
 } from '../types';
 import { CancelledError } from '../utils/net';
-import { describeError, linkifyTimestamps } from '../utils/text';
+import { describeError, formatError, linkifyTimestamps } from '../utils/text';
 import {
 	BilibiliError,
 	fetchResourceByBvid,
@@ -197,7 +197,7 @@ export class SummaryRunner {
 	async run(request: RunRequest): Promise<void> {
 		const configProblem = getConfigError(toChatParams(this.settings()));
 		if (configProblem) {
-			this.events.onError?.(`${t('errConfigPrefix')}${configProblem}`);
+			this.events.onError?.(formatError('errConfigPrefix', configProblem));
 			this.setStage('error');
 			return;
 		}

@@ -12,6 +12,7 @@ import {
 	resolveSummaryTags,
 	saveAnkiCsv,
 	saveSummaryToFile,
+	uniqueNotePath,
 	SUMMARY_END_MARKER,
 	SUMMARY_START_MARKER,
 } from './markdown';
@@ -649,5 +650,60 @@ describe('buildMarkdown 标题与生成说明', () => {
 		const md = buildMarkdown(meta, '正文', { ...settings, writeGenerationNotes: false }, ['字幕较长', '用量说明']);
 		expect(md).not.toContain('> 注意：');
 		expect(md).toContain('正文');
+	});
+});
+
+describe('uniqueNotePath', () => {
+	it('目标名空闲时直接使用；覆盖策略下占用同名也保留 existing', async () => {
+		const app = createStubApp();
+		const free = await uniqueNotePath(app.app, 'AI总结', '新笔记');
+		expect(free).toEqual({ path: 'AI总结/新笔记.md', existing: null });
+		const occupied = createStubApp([{ path: 'AI总结/新笔记.md', content: '旧' }]);
+		const overwrite = await uniqueNotePath(occupied.app, 'AI总结', '新笔记', { overwrite: true });
+		expect(overwrite.existing).not.toBeNull();
+		expect(overwrite.path).toBe('AI总结/新笔记.md');
+	});
+
+	it('占用时追加时间戳；同一秒仍冲突时追加序号，绝不静默覆盖', async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date(2026, 0, 1, 0, 0, 0));
+		try {
+			const app = createStubApp([
+				{ path: 'AI总结/新笔记.md', content: 'A' },
+				{ path: 'AI总结/新笔记-20260101-000000.md', content: 'B' },
+				{ path: 'AI总结/新笔记-20260101-000000-2.md', content: 'C' },
+			]);
+			const outcome = await uniqueNotePath(app.app, 'AI总结', '新笔记');
+			expect(outcome.existing).toBeNull();
+			expect(outcome.path).toBe('AI总结/新笔记-20260101-000000-3.md');
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('明确「另存为新」时固定使用全新时间戳名', async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date(2026, 0, 1, 0, 0, 0));
+		try {
+			const app = createStubApp([{ path: 'AI总结/新笔记.md', content: 'A' }]);
+			const outcome = await uniqueNotePath(app.app, 'AI总结', '新笔记', { forceTimestamp: true });
+			expect(outcome.existing).toBeNull();
+			expect(outcome.path).toBe('AI总结/新笔记-20260101-000000.md');
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('序号上限内仍冲突时报错，不覆盖', async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date(2026, 0, 1, 0, 0, 0));
+		try {
+			const paths = ['AI总结/新笔记.md', 'AI总结/新笔记-20260101-000000.md'];
+			for (let seq = 2; seq < 100; seq++) paths.push(`AI总结/新笔记-20260101-000000-${seq}.md`);
+			const app = createStubApp(paths.map((path) => ({ path, content: '占位' })));
+			await expect(uniqueNotePath(app.app, 'AI总结', '新笔记')).rejects.toThrow();
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });

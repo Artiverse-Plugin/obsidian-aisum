@@ -1,5 +1,16 @@
 /** 文本与文件名处理工具 */
 
+import { t } from '../i18n';
+import type { Messages } from '../i18n/zh';
+
+/**
+ * 组装「前缀 + 错误详情」的用户可见错误文案：前缀键取自 Messages（如 errSavePrefix），
+ * 详情由 describeError 统一转换。各错误展示点共用，避免前缀格式分散漂移。
+ */
+export function formatError(prefixKey: keyof Messages, error: unknown): string {
+	return `${t(prefixKey)}${describeError(error)}`;
+}
+
 /**
  * 清理文件名：替换非法字符、去除控制字符与首尾空白点号、防止路径穿越。
  * 只返回安全的单个文件名片段（不含目录分隔符）。

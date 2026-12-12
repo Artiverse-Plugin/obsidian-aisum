@@ -6,7 +6,7 @@
 import { t } from '../i18n';
 import type { AiSummarySettings, SummaryResult, SummaryStage } from '../types';
 import type { SummaryRunnerEvents, SummaryRunnerHost } from './summary-runner';
-import { composeSummaryMarkdown, describeError } from '../utils/text';
+import { composeSummaryMarkdown, describeError, formatError } from '../utils/text';
 import { saveSummaryToFile, saveTranscriptFile } from '../services/markdown';
 import type { ExistingSummaryChoice, SaveOutcome } from '../services/markdown';
 
@@ -55,7 +55,7 @@ export async function saveResultFlow(
 		}
 		return outcome;
 	} catch (error) {
-		events.onError?.(`${t('errSavePrefix')}${describeError(error)}`);
+		events.onError?.(formatError('errSavePrefix', error));
 		deps.setStage('error');
 		return null;
 	}

@@ -440,17 +440,60 @@ export function matchExistingSummaryNames(names: string[], base: string): string
 }
 
 /**
+ * 「已有总结」检索索引：bvid → 该视频的总结文件（按 mtime 降序，最新在前）。
+ * 批量并发保存会多次检索同一批视频，全量扫描按「App 实例 + 指纹」变化才重建——
+ * 指纹（文件数 + mtime 总和）只遍历文件列表（无缓存读取），同一 App 内的任意写入
+ * （本插件保存或 Obsidian Sync 等外部修改）都会改变 mtime 或文件数，自动失效；
+ * App 实例变化（vault 重载等）则整体重建。
+ */
+const existingSummaryIndex = new Map<string, TFile[]>();
+let existingSummaryApp: App | null = null;
+let existingSummaryFingerprint = '';
+
+/** 计算 vault 指纹：Markdown 文件数与 mtime 总和；任何写入都会使其变化 */
+function vaultFingerprint(app: App): string {
+	let total = 0;
+	const files = app.vault.getMarkdownFiles();
+	for (const file of files) total += file.stat.mtime;
+	return `${files.length}:${total}`;
+}
+
+/** 全量重建检索索引：一次遍历建立全部 bvid 的条目（伴生字幕文件排除），并记录新指纹 */
+function rebuildExistingSummaryIndex(app: App, fingerprint: string): void {
+	if (existingSummaryApp !== app) {
+		// vault 重载：清空旧实例的条目，避免残留
+		existingSummaryIndex.clear();
+	}
+	const byBvid = new Map<string, TFile[]>();
+	for (const file of app.vault.getMarkdownFiles()) {
+		const frontmatter = app.metadataCache.getFileCache(file)?.frontmatter;
+		if (!frontmatter || typeof frontmatter.bvid !== 'string' || !frontmatter.bvid) continue;
+		if (isTranscriptCompanion(file, frontmatter)) continue;
+		const list = byBvid.get(frontmatter.bvid);
+		if (list) list.push(file);
+		else byBvid.set(frontmatter.bvid, [file]);
+	}
+	for (const [bvid, files] of byBvid) {
+		files.sort((a, b) => b.stat.mtime - a.stat.mtime);
+		existingSummaryIndex.set(bvid, files);
+	}
+	existingSummaryApp = app;
+	existingSummaryFingerprint = fingerprint;
+}
+
+/**
  * 查找同视频已有总结，按最后修改时间降序（最新在前）。
- * 主检索：metadataCache 按 frontmatter bvid 全 vault 匹配（逐文件读缓存索引，无磁盘读取）；
+ * 主检索：metadataCache 按 frontmatter bvid 全 vault 匹配（索引缓存，App 实例或指纹变化时重建）；
  * 兜底：输出目录内按文件名匹配（覆盖无 frontmatter 的旧笔记）。
  * 伴生字幕文件与总结笔记带相同的 bvid，两路检索都会排除。
  */
 async function findExistingSummaries(app: App, meta: VideoMeta, dir: string, base: string): Promise<TFile[]> {
+	const fingerprint = vaultFingerprint(app);
+	if (existingSummaryApp !== app || fingerprint !== existingSummaryFingerprint) {
+		rebuildExistingSummaryIndex(app, fingerprint);
+	}
 	const byPath = new Map<string, TFile>();
-	for (const file of app.vault.getMarkdownFiles()) {
-		const frontmatter = app.metadataCache.getFileCache(file)?.frontmatter;
-		if (frontmatter?.bvid !== meta.bvid) continue;
-		if (isTranscriptCompanion(file, frontmatter)) continue;
+	for (const file of existingSummaryIndex.get(meta.bvid) ?? []) {
 		byPath.set(file.path, file);
 	}
 	const folder = dir ? app.vault.getAbstractFileByPath(normalizePath(dir)) : app.vault.getRoot();
