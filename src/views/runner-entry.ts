@@ -15,10 +15,11 @@ import type { RunContext } from './summary-runner';
 import type { SummaryRunnerEvents } from './summary-runner';
 import { fetchResourceByBvid } from '../services/bilibili';
 import type { VideoResource } from '../services/bilibili';
+import type { BatchQueueState } from '../services/queue';
 import type { SaveOutcome } from '../services/markdown';
 
-/** 入口流程依赖的编排层能力（由 SummaryRunner 注入） */
-export interface EntryFlowDeps {
+/** 流程依赖的编排层能力（由 SummaryRunner 注入；批量流程附加 queueState） */
+export interface RunnerDeps {
 	settings: () => AiSummarySettings;
 	events: SummaryRunnerEvents;
 	setStage: (stage: SummaryStage, detail?: string) => void;
@@ -36,9 +37,61 @@ export interface EntryFlowDeps {
 	) => Promise<SaveOutcome | null>;
 }
 
+/** 批量流程依赖：单视频流程的全部能力 + 队列状态（批量条目状态流转用） */
+export type BatchFlowDeps = RunnerDeps & { queueState: BatchQueueState };
+
+/** 条目资源获取：批量 / 单视频走 fetchResourceByBvid（含 resource）；分P切换走 fetchSubtitleForCid（仅 cid） */
+export type ItemFetcher = (signal?: AbortSignal) => Promise<{
+	resource?: VideoResource;
+	tracks: SubtitleTrack[];
+	chapters: VideoChapter[];
+	subtitle: SubtitleResult;
+}>;
+
+/**
+ * 视频条目的公共序列：取资源 → 组装上下文 → 展示元数据 → 弹幕 → 总结收尾。
+ * 单视频、批量单条、分P切换共用此序列（fetch 差异经 fetcher 注入），
+ * 避免三处复制粘贴导致行为漂移。
+ */
+export async function processVideoItem(
+	deps: RunnerDeps,
+	options: {
+		fetcher: ItemFetcher;
+		context?: RunContext;
+		/** 弹幕请求的目标 cid（预构建上下文且 fetcher 不返回 resource 时） */
+		danmakuCid?: number;
+		/** 跳过弹幕获取：预构建上下文已带弹幕采样（轨道切换复用已取数据） */
+		skipDanmaku?: boolean;
+		/** 更新队列条目标题（批量条目用） */
+		onItemMeta?: (meta: VideoMeta) => void;
+		/** 条目展示的进度详情（如「批量 2/5」） */
+		progress?: string;
+		/** 自动保存后是否打开笔记（批量恒为 false） */
+		openNote?: boolean;
+	},
+	signal?: AbortSignal,
+): Promise<SaveOutcome | null> {
+	const fetched = await options.fetcher(signal);
+	const { resource, tracks, chapters, subtitle } = fetched;
+	// 条目数据只放进本地上下文：并发批量中其他条目也在跑，写共享字段会互相覆盖
+	const notes: string[] = [];
+	// 预构建上下文（分P切换）时沿用其元数据与分P设定，仅回填本次获取的轨道与章节
+	const context = options.context ?? deps.contextForResource(resource!, tracks, chapters);
+	if (options.context !== undefined) {
+		context.tracks = tracks;
+		context.chapters = chapters;
+	}
+	if (resource) options.onItemMeta?.(resource.meta);
+	deps.events.onMeta?.(context, subtitle);
+	if (!options.skipDanmaku) {
+		context.danmaku = await deps.fetchDanmaku(options.danmakuCid ?? resource!.cid, notes, signal);
+	}
+	return await deps.summarizeAndFinish(context, subtitle, notes, signal, { openNote: options.openNote });
+}
+
 /** 手动转写流程：跳过 Bilibili 抓取，直接对粘贴的文本生成总结 */
 export async function runManualFlow(
-	deps: EntryFlowDeps,
+	deps: RunnerDeps,
 	request: { transcript: string; title: string; url: string; sourceMeta: VideoMeta | null },
 	signal: AbortSignal,
 ): Promise<void> {
@@ -85,24 +138,26 @@ export async function runManualFlow(
 
 /** 单视频全流程；pageNumber 为输入 URL 中 ?p= 指定的分P */
 export async function runSingleFlow(
-	deps: EntryFlowDeps,
+	deps: RunnerDeps,
 	bvid: string,
 	signal?: AbortSignal,
 	pageNumber?: number,
 ): Promise<void> {
 	const settings = deps.settings();
-	const { resource, subtitle, tracks, chapters } = await fetchResourceByBvid(
-		bvid,
-		settings.bilibiliCookie,
-		settings.subtitleLangPrefs,
-		(stage) => deps.setStage(stage),
+	await processVideoItem(
+		deps,
+		{
+			fetcher: async () =>
+				fetchResourceByBvid(
+					bvid,
+					settings.bilibiliCookie,
+					settings.subtitleLangPrefs,
+					(stage) => deps.setStage(stage),
+					signal,
+					pageNumber,
+					settings.subtitleMergeMode === 'merge',
+				),
+		},
 		signal,
-		pageNumber,
-		settings.subtitleMergeMode === 'merge',
 	);
-	const notes: string[] = [];
-	const context = deps.contextForResource(resource, tracks, chapters);
-	deps.events.onMeta?.(context, subtitle);
-	context.danmaku = await deps.fetchDanmaku(resource.cid, notes, signal);
-	await deps.summarizeAndFinish(context, subtitle, notes, signal);
 }

@@ -26,12 +26,11 @@ import { BatchQueueState, resolveBatchBvids } from '../services/queue';
 import type { QueueItem } from '../services/queue';
 import type { SaveOutcome, ExistingSummaryChoice } from '../services/markdown';
 import type { ExistingSummaryAnswer } from '../ui/ConfirmModal';
-import { runManualFlow, runSingleFlow } from './runner-entry';
-import type { EntryFlowDeps } from './runner-entry';
+import { processVideoItem, runManualFlow, runSingleFlow, type RunnerDeps } from './runner-entry';
 import { copyResultFlow, saveResultFlow } from './runner-save';
 import type { SaveFlowDeps } from './runner-save';
 import { retryAllFailedFlow, retryQueueItemFlow, runBatchFlow } from './runner-batch';
-import type { BatchFlowDeps } from './runner-batch';
+import type { BatchFlowDeps } from './runner-entry';
 import { summarizeAndFinishFlow } from './runner-finish';
 import type { FinishFlowDeps } from './runner-finish';
 import type { SummaryMode } from './summary-dom';
@@ -274,21 +273,24 @@ export class SummaryRunner {
 				mergeMode: settings.subtitleMergeMode === 'merge',
 				selectedTracks,
 			};
-			const { tracks, chapters, subtitle } = await fetchSubtitleForCid(
-				source.bvid,
-				page.cid,
-				settings.bilibiliCookie,
-				settings.subtitleLangPrefs,
-				settings.subtitleMergeMode === 'merge',
+			await processVideoItem(
+				this.createRunnerDeps(),
+				{
+					context,
+					danmakuCid: page.cid,
+					fetcher: async () =>
+						fetchSubtitleForCid(
+							source.bvid,
+							page.cid,
+							settings.bilibiliCookie,
+							settings.subtitleLangPrefs,
+							settings.subtitleMergeMode === 'merge',
+							signal,
+							selectedTracks,
+						),
+				},
 				signal,
-				selectedTracks,
 			);
-			context.tracks = tracks;
-			context.chapters = chapters;
-			const notes: string[] = [];
-			this.events.onMeta?.(context, subtitle);
-			context.danmaku = await this.fetchDanmaku(page.cid, notes, signal);
-			await this.summarizeAndFinish(context, subtitle, notes, signal);
 		});
 	}
 
@@ -333,19 +335,25 @@ export class SummaryRunner {
 		const context: RunContext = { ...shown, selectedTracks };
 		await this.runTask(async (signal) => {
 			this.setStage('subtitle');
-			const { tracks, chapters, subtitle } = await fetchSubtitleForCid(
-				shown.meta.bvid,
-				cid,
-				this.settings().bilibiliCookie,
-				this.settings().subtitleLangPrefs,
-				true,
+			await processVideoItem(
+				this.createRunnerDeps(),
+				{
+					context,
+					danmakuCid: cid,
+					skipDanmaku: true,
+					fetcher: async () =>
+						fetchSubtitleForCid(
+							shown.meta.bvid,
+							cid,
+							this.settings().bilibiliCookie,
+							this.settings().subtitleLangPrefs,
+							true,
+							signal,
+							selectedTracks,
+						),
+				},
 				signal,
-				selectedTracks,
 			);
-			context.tracks = tracks;
-			context.chapters = chapters;
-			this.events.onMeta?.(context, subtitle);
-			await this.summarizeAndFinish(context, subtitle, [], signal);
 		});
 	}
 
@@ -385,18 +393,9 @@ export class SummaryRunner {
 		return this.host.settings();
 	}
 
-	/** 批量流程依赖注入：批量与单条任务复用编排层的上下文组装与保存收尾 */
+	/** 批量流程依赖注入：单视频的全部能力 + 队列状态 */
 	private createBatchDeps(): BatchFlowDeps {
-		return {
-			settings: () => this.settings(),
-			queueState: this.queueState,
-			events: this.events,
-			setStage: (stage, detail) => this.setStage(stage, detail),
-			fetchDanmaku: (cid, notes, signal) => this.fetchDanmaku(cid, notes, signal),
-			contextForResource: (resource, tracks, chapters) => this.contextForResource(resource, tracks, chapters),
-			summarizeAndFinish: (context, subtitle, notes, signal, options) =>
-				this.summarizeAndFinish(context, subtitle, notes, signal, options),
-		};
+		return { ...this.createRunnerDeps(), queueState: this.queueState };
 	}
 
 	/** 保存流程依赖注入 */
@@ -453,7 +452,7 @@ export class SummaryRunner {
 	/** 手动转写流程：跳过 Bilibili 抓取，直接对粘贴的文本生成总结 */
 	private async runManual(request: RunRequest, signal: AbortSignal): Promise<void> {
 		await runManualFlow(
-			this.createEntryDeps(),
+			this.createRunnerDeps(),
 			{ transcript: request.transcript, title: request.title, url: request.url, sourceMeta: request.sourceMeta },
 			signal,
 		);
@@ -461,11 +460,11 @@ export class SummaryRunner {
 
 	/** 单视频全流程；pageNumber 为输入 URL 中 ?p= 指定的分P */
 	private async runSingle(bvid: string, signal?: AbortSignal, pageNumber?: number): Promise<void> {
-		await runSingleFlow(this.createEntryDeps(), bvid, signal, pageNumber);
+		await runSingleFlow(this.createRunnerDeps(), bvid, signal, pageNumber);
 	}
 
-	/** 入口流程依赖注入 */
-	private createEntryDeps(): EntryFlowDeps {
+	/** 流程依赖注入：单视频、批量与分P切换共用（批量附加 queueState） */
+	private createRunnerDeps(): RunnerDeps {
 		return {
 			settings: () => this.settings(),
 			events: this.events,

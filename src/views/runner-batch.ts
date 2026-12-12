@@ -19,26 +19,7 @@ import { fetchResourceByBvid } from '../services/bilibili';
 import type { VideoResource } from '../services/bilibili';
 import { BatchQueueState, runBatchQueue } from '../services/queue';
 import type { SaveOutcome } from '../services/markdown';
-
-/** 批量流程依赖的编排层能力（由 SummaryRunner 注入） */
-export interface BatchFlowDeps {
-	settings: () => AiSummarySettings;
-	queueState: BatchQueueState;
-	events: SummaryRunnerEvents;
-	setStage: (stage: SummaryStage, detail?: string) => void;
-	/** 拉取条目弹幕（失败写 notes，不中断流程） */
-	fetchDanmaku: (cid: number, notes: string[], signal?: AbortSignal) => Promise<string | null>;
-	/** 由已获取的资源组装条目上下文 */
-	contextForResource: (resource: VideoResource, tracks: SubtitleTrack[], chapters: VideoChapter[]) => RunContext;
-	/** 生成总结并走保存收尾（批量条目 openNote 恒为 false） */
-	summarizeAndFinish: (
-		context: RunContext,
-		subtitle: SubtitleResult,
-		notes: string[],
-		signal?: AbortSignal,
-		options?: { openNote?: boolean },
-	) => Promise<SaveOutcome | null>;
-}
+import { processVideoItem, type BatchFlowDeps } from './runner-entry';
 
 /** 批量模式：按设置的并发度处理多个视频，单条失败不中断队列 */
 export async function runBatchFlow(
@@ -86,23 +67,25 @@ export async function runBatchItemFlow(
 	signal?: AbortSignal,
 ): Promise<void> {
 	const settings = deps.settings();
-	const { resource, subtitle, tracks, chapters } = await fetchResourceByBvid(
-		bvid,
-		settings.bilibiliCookie,
-		settings.subtitleLangPrefs,
-		(stage) => deps.setStage(stage, progress),
+	const outcome = await processVideoItem(
+		deps,
+		{
+			fetcher: async () =>
+				fetchResourceByBvid(
+					bvid,
+					settings.bilibiliCookie,
+					settings.subtitleLangPrefs,
+					(stage) => deps.setStage(stage, progress),
+					signal,
+					undefined,
+					settings.subtitleMergeMode === 'merge',
+				),
+			onItemMeta: (meta) => deps.queueState.set(bvid, { title: meta.title }),
+			// 批量条目自动保存时不打开笔记，避免一次批量刷出大量标签页；保存路径记入队列条目供点击打开
+			openNote: false,
+		},
 		signal,
-		undefined,
-		settings.subtitleMergeMode === 'merge',
 	);
-	// 条目数据只放进本地上下文：并发批量中其他条目也在跑，写共享字段会互相覆盖
-	const notes: string[] = [];
-	const context = deps.contextForResource(resource, tracks, chapters);
-	deps.queueState.set(bvid, { title: resource.meta.title });
-	deps.events.onMeta?.(context, subtitle);
-	context.danmaku = await deps.fetchDanmaku(resource.cid, notes, signal);
-	// 批量条目自动保存时不打开笔记，避免一次批量刷出大量标签页；保存路径记入队列条目供点击打开
-	const outcome = await deps.summarizeAndFinish(context, subtitle, notes, signal, { openNote: false });
 	if (outcome) {
 		deps.queueState.set(bvid, { notePath: outcome.path });
 	}
