@@ -52,6 +52,7 @@ export const en: Messages = {
 	statusSegmentTemplate: '(segment {{current}}/{{total}})',
 	statusMergeTemplate: '(condensing key points {{current}}/{{total}})',
 	statusFinalizing: '(writing the final summary)',
+	costEstimateTemplate: 'Long transcript: this run will distill {{chunks}} segments and summarize them, issuing multiple model calls',
 	statusDoneFull: 'Summary ready',
 	statusSavedTemplate: 'Summary ready, saved to {{path}}',
 	statusCancelledSave: 'Summary ready (save cancelled)',

@@ -6,7 +6,7 @@ import { t } from '../i18n';
 import type { AiSummarySettings, SummaryResult, SummaryStage, SubtitleResult } from '../types';
 import type { RunContext } from './summary-runner';
 import { linkifyTimestamps } from '../utils/text';
-import { summarizeVideo } from '../services/llm';
+import { splitTranscript, summarizeVideo } from '../services/llm';
 import type { SaveOutcome } from '../services/markdown';
 
 /** 总结收尾流程依赖的编排层能力（由 SummaryRunner 注入） */
@@ -17,6 +17,8 @@ export interface FinishFlowDeps {
 	/** 是否处于批量任务（批量期间禁用流式预览） */
 	isBatchRun: () => boolean;
 	setStage: (stage: SummaryStage, detail?: string) => void;
+	/** 提示条（成本预估等一次性告知） */
+	notify: (message: string) => void;
 	events: {
 		onResult?: (result: SummaryResult) => void;
 		onStreamStart?: () => void;
@@ -46,6 +48,11 @@ export async function summarizeAndFinishFlow(
 ): Promise<SaveOutcome | null> {
 	const { meta, page } = context;
 	const settings = deps.settings();
+	// 长字幕成本预估：预估分段数明显大于 1 时，提前告知本次将发起多次模型调用（每段提炼 + 汇总）
+	const estimatedChunks = splitTranscript(subtitle.text, settings.chunkCharLimit).length;
+	if (estimatedChunks > 5) {
+		deps.notify(t('costEstimateTemplate', { chunks: estimatedChunks }));
+	}
 	const useStreamPreview = settings.streamOutput && !(deps.isBatchRun() && deps.effectiveConcurrency() > 1);
 	const outcome = await summarizeVideo(settings, meta, subtitle.text, {
 		onProgress: (progress) => {
