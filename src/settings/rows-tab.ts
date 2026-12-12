@@ -112,10 +112,11 @@ export function buildModel(setting: Setting, tab: AiSummarySettingTab): void {
 	setting.addText((text) => {
 		text.setPlaceholder(EXAMPLE_MODEL).setValue(settings.model);
 		text.onChange(async (value) => {
+			const model = value.trim();
 			applyToActiveProfile(tab.plugin, (profile) => {
-				profile.model = value.trim();
+				profile.model = model;
 			});
-			tab.plugin.settings.model = value.trim();
+			tab.plugin.settings.model = model;
 			await tab.plugin.saveSettings();
 		});
 	});
@@ -125,7 +126,6 @@ export function buildModel(setting: Setting, tab: AiSummarySettingTab): void {
 		}),
 	);
 }
-
 export function buildTestApi(setting: Setting, tab: AiSummarySettingTab): void {
 	setting.setName(t('settingsTestApi')).setDesc(t('settingsTestApiDesc'));
 	setting.addButton((button) =>

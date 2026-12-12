@@ -1,7 +1,8 @@
 import { Setting } from 'obsidian';
 import { t } from '../i18n';
 import type { Messages } from '../i18n/zh';
-import type { AiSummarySettings } from '../types';
+import type { AiSummarySettings, ProviderProfile } from '../types';
+import { applyToActiveProfile } from './profiles';
 import { populateValidatedSetting, toNumberOrNull } from './helpers';
 import type { AiSummarySettingTab } from './index';
 
@@ -81,6 +82,54 @@ export function numberRow(options: NumberRowOptions): RowBuilder {
 					await tab.plugin.saveSettings();
 				}
 			},
+		});
+	};
+}
+
+/**
+ * 随当前档案保存的数值行工厂：采样参数同时写入当前档案与顶层镜像。
+ * 取代此前在 rows-* 中重复的「applyToActiveProfile + 顶层赋值」样板。
+ */
+export function profileMirrorNumberRow(options: Omit<NumberRowOptions, 'apply'> & {
+	/** 写入档案字段的值（已归一） */
+	profile: (profile: ProviderProfile, value: number) => void;
+	/** 写入顶层镜像的值（已归一） */
+	mirror: (settings: AiSummarySettings, value: number) => void;
+}): RowBuilder {
+	return numberRow({
+		...options,
+		apply: (tab, value) => {
+			applyToActiveProfile(tab.plugin, (profile) => options.profile(profile, value));
+			options.mirror(tab.plugin.settings, value);
+		},
+	});
+}
+
+/** 随当前档案保存的文本行工厂（地址 / 密钥 / 模型 / 自定义参数）：档案字段 + 顶层镜像 */
+export function profileMirrorTextRow(options: {
+	nameKey: keyof Messages;
+	descKey: keyof Messages;
+	placeholder: string;
+	read: (settings: AiSummarySettings) => string;
+	/** 输入校验：返回问题文案即拒绝落盘（如地址必须以 http(s) 开头） */
+	validate?: (value: string) => string | null;
+	/** 输入控件类型（密钥用 password） */
+	inputType?: 'text' | 'password';
+	/** 已归一的值同时写入当前档案与顶层镜像 */
+	apply: (profile: ProviderProfile, settings: AiSummarySettings, value: string) => void;
+}): RowBuilder {
+	return (setting, tab) => {
+		setting.setName(t(options.nameKey)).setDesc(t(options.descKey));
+		setting.addText((text) => {
+			if (options.inputType) text.inputEl.type = options.inputType;
+			text.setPlaceholder(options.placeholder).setValue(options.read(tab.plugin.settings));
+			text.onChange(async (value) => {
+				const problem = options.validate?.(value) ?? null;
+				if (problem) return;
+				const normalized = value.trim();
+				applyToActiveProfile(tab.plugin, (profile) => options.apply(profile, tab.plugin.settings, normalized));
+				await tab.plugin.saveSettings();
+			});
 		});
 	};
 }

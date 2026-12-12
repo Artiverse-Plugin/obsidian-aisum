@@ -9,8 +9,8 @@ import { checkCookieLogin } from '../services/bilibili';
 import { resolvePromptTemplate } from '../services/llm';
 import { describeError } from '../utils/text';
 import type { AiSummarySettingTab } from './index';
-import { applyToActiveProfile, applyToActivePromptPreset } from './profiles';
-import { numberRow } from './builders';
+import { applyToActivePromptPreset } from './profiles';
+import { numberRow, profileMirrorNumberRow, profileMirrorTextRow } from './builders';
 import { numberValidator } from './helpers';
 
 // 示例值以常量形式引用（默认配置与占位提示共用）
@@ -19,46 +19,45 @@ export const EXAMPLE_MODEL = DEFAULT_SETTINGS.model;
 const EXAMPLE_LANG_PREFS = DEFAULT_SETTINGS.subtitleLangPrefs;
 const EXAMPLE_OUTPUT_DIR = DEFAULT_SETTINGS.outputDir;
 
-export const buildTemperature = numberRow({
+export const buildTemperature = profileMirrorNumberRow({
 	nameKey: 'settingsTemperature',
 	descKey: 'settingsTemperatureDesc',
 	placeholder: '0.3',
 	read: (settings) => settings.temperature,
 	validate: numberValidator({ min: 0, max: 2 }),
-	// 采样参数随当前档案保存，顶层字段为镜像
-	apply: (tab, value) => {
-		applyToActiveProfile(tab.plugin, (profile) => {
-			profile.temperature = value;
-		});
-		tab.plugin.settings.temperature = value;
+	profile: (profile, value) => {
+		profile.temperature = value;
+	},
+	mirror: (settings, value) => {
+		settings.temperature = value;
 	},
 });
 
-export const buildMaxTokens = numberRow({
+export const buildMaxTokens = profileMirrorNumberRow({
 	nameKey: 'settingsMaxTokens',
 	descKey: 'settingsMaxTokensDesc',
 	placeholder: '4096',
 	read: (settings) => settings.maxTokens,
 	validate: numberValidator({ min: 0, integer: true }),
-	apply: (tab, value) => {
-		applyToActiveProfile(tab.plugin, (profile) => {
-			profile.maxTokens = Math.floor(value);
-		});
-		tab.plugin.settings.maxTokens = Math.floor(value);
+	profile: (profile, value) => {
+		profile.maxTokens = Math.floor(value);
+	},
+	mirror: (settings, value) => {
+		settings.maxTokens = Math.floor(value);
 	},
 });
 
-export const buildTimeout = numberRow({
+export const buildTimeout = profileMirrorNumberRow({
 	nameKey: 'settingsTimeout',
 	descKey: 'settingsTimeoutDesc',
 	placeholder: '120',
 	read: (settings) => settings.timeoutSeconds,
 	validate: numberValidator({ min: 1, integer: true }),
-	apply: (tab, value) => {
-		applyToActiveProfile(tab.plugin, (profile) => {
-			profile.timeoutSeconds = Math.floor(value);
-		});
-		tab.plugin.settings.timeoutSeconds = Math.floor(value);
+	profile: (profile, value) => {
+		profile.timeoutSeconds = Math.floor(value);
+	},
+	mirror: (settings, value) => {
+		settings.timeoutSeconds = Math.floor(value);
 	},
 });
 
@@ -84,37 +83,30 @@ export const buildHistoryLimit = numberRow({
 	},
 });
 
-export function buildBaseUrl(setting: Setting, tab: AiSummarySettingTab): void {
-	setting.setName(t('settingsBaseUrl')).setDesc(t('settingsBaseUrlDesc'));
-	setting.addText((text) => {
-		text.setPlaceholder(EXAMPLE_BASE_URL).setValue(tab.plugin.settings.apiBaseUrl);
-		text.onChange(async (value) => {
-			// 与旧版内联校验一致：非法地址不落盘
-			const problem = value.trim() !== '' && !/^https?:\/\//i.test(value.trim()) ? t('validationUrl') : null;
-			if (problem) return;
-			applyToActiveProfile(tab.plugin, (profile) => {
-				profile.baseUrl = value.trim();
-			});
-			tab.plugin.settings.apiBaseUrl = value.trim();
-			await tab.plugin.saveSettings();
-		});
-	});
-}
+export const buildBaseUrl = profileMirrorTextRow({
+	nameKey: 'settingsBaseUrl',
+	descKey: 'settingsBaseUrlDesc',
+	placeholder: EXAMPLE_BASE_URL,
+	read: (settings) => settings.apiBaseUrl,
+	validate: (value) =>
+		value.trim() !== '' && !/^https?:\/\//i.test(value.trim()) ? t('validationUrl') : null,
+	apply: (profile, settings, value) => {
+		profile.baseUrl = value;
+		settings.apiBaseUrl = value;
+	},
+});
 
-export function buildApiKey(setting: Setting, tab: AiSummarySettingTab): void {
-	setting.setName(t('settingsApiKey')).setDesc(t('settingsApiKeyDesc'));
-	setting.addText((text) => {
-		text.inputEl.type = 'password';
-		text.setPlaceholder(t('settingsApiKeyPlaceholder')).setValue(tab.plugin.settings.apiKey);
-		text.onChange(async (value) => {
-			applyToActiveProfile(tab.plugin, (profile) => {
-				profile.apiKey = value.trim();
-			});
-			tab.plugin.settings.apiKey = value.trim();
-			await tab.plugin.saveSettings();
-		});
-	});
-}
+export const buildApiKey = profileMirrorTextRow({
+	nameKey: 'settingsApiKey',
+	descKey: 'settingsApiKeyDesc',
+	placeholder: t('settingsApiKeyPlaceholder'),
+	inputType: 'password',
+	read: (settings) => settings.apiKey,
+	apply: (profile, settings, value) => {
+		profile.apiKey = value;
+		settings.apiKey = value;
+	},
+});
 
 export function buildStreamOutput(setting: Setting, tab: AiSummarySettingTab): void {
 	setting.setName(t('settingsStreamOutput')).setDesc(t('settingsStreamOutputDesc'));
