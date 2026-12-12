@@ -352,6 +352,20 @@ describe('parseSubtitleLines', () => {
 		expect(parseSubtitleLines(null)).toEqual([]);
 		expect(parseSubtitleLines({ body: [] })).toEqual([]);
 	});
+	it('时间戳缺失 / 非法时跳过该行；0 是合法时间保留', () => {
+		const lines = parseSubtitleLines({
+			body: [
+				{ content: '无时间戳' },
+				{ from: 'abc', content: '非法时间戳' },
+				{ from: 0, content: '视频开头' },
+				{ from: '12', content: '数字字符串' },
+			],
+		});
+		expect(lines).toEqual([
+			{ from: 0, content: '视频开头' },
+			{ from: 12, content: '数字字符串' },
+		]);
+	});
 });
 
 describe('pickSubtitleTracksForMerge', () => {

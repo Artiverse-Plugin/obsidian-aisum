@@ -267,6 +267,13 @@ export function pickSubtitleTrack(tracks: SubtitleTrack[], langPrefs: string): S
 	return tracks[0] ?? null;
 }
 
+/** 字幕行时间戳：缺失 / 非法（非有限数值或数字字符串）返回 null；0 是合法值（视频开头） */
+function subtitleFrom(raw: unknown): number | null {
+	if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+	if (typeof raw === 'string' && raw.trim() !== '' && Number.isFinite(Number(raw))) return Number(raw);
+	return null;
+}
+
 /** 解析字幕 JSON 为按时间排序的行列表（导出供合并与单元测试） */
 export function parseSubtitleLines(json: unknown): { from: number; content: string }[] {
 	const rawLines = asArray(pick(json, 'body'));
@@ -275,7 +282,10 @@ export function parseSubtitleLines(json: unknown): { from: number; content: stri
 		const record = asRecord(raw);
 		const content = asString(record?.content).trim();
 		if (!content) continue;
-		lines.push({ from: asNumber(record?.from), content });
+		// 时间戳缺失 / 非法：跳过该行而非静默置 0，避免 [00:00] 污染合并排序与时间提示
+		const from = subtitleFrom(record?.from);
+		if (from === null) continue;
+		lines.push({ from, content });
 	}
 	lines.sort((a, b) => a.from - b.from);
 	return lines;
