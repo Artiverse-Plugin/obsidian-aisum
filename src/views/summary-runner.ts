@@ -320,6 +320,9 @@ export class SummaryRunner {
 	async toggleTrackMerged(lan: string): Promise<void> {
 		const shown = this.displayed;
 		if (this.running || !this.lastResult || !shown || !shown.mergeMode) return;
+		// 合并模式只出现在 bilibili 条目（必有 cid）；无 cid 的条目直接短路，不做无效请求
+		const cid = shown.activePageCid;
+		if (!cid) return;
 		const current = shown.selectedTracks ?? null;
 		const next = current && current.includes(lan)
 			? current.filter((item) => item !== lan)
@@ -332,7 +335,7 @@ export class SummaryRunner {
 			this.setStage('subtitle');
 			const { tracks, chapters, subtitle } = await fetchSubtitleForCid(
 				shown.meta.bvid,
-				shown.activePageCid ?? 0,
+				cid,
 				this.settings().bilibiliCookie,
 				this.settings().subtitleLangPrefs,
 				true,
