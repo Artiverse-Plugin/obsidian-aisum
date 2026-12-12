@@ -69,6 +69,7 @@ export const SEARCH_ALIASES: Partial<Record<keyof Messages, string[]>> = {
 	settingsExtraInstructions: ['instructions', '附加指令', '补充要求'],
 	settingsSummaryLang: ['language', '语言'],
 	settingsSubtitlePrefs: ['subtitle', '字幕'],
+	settingsSubtitleMerge: ['merge', '合并', '多轨道', '轨道'],
 	settingsDanmaku: ['danmaku', '弹幕'],
 	settingsDanmakuLimit: ['danmaku', '弹幕', '采样', 'sample', 'limit'],
 	settingsChunkCharLimit: ['chunk', '分段', 'limit', '上限'],
