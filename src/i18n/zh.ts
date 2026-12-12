@@ -390,6 +390,11 @@ export const zh = {
 	settingsShowCoverDesc: '总结页的视频信息卡片显示封面缩略图（远程图片，从 Bilibili 图片 CDN 加载）',
 	settingsShowHistory: '显示最近总结面板',
 	settingsShowHistoryDesc: '在总结页底部列出最近的总结笔记，点击可打开或重新总结；条目数见「历史记录条数」',
+	settingsDiagnostics: '最近错误',
+	settingsDiagnosticsDesc: '最近一次错误与累计条数（仅内存，不落盘、不上传；清空后仅记录新错误）',
+	diagnosticsEmpty: '暂无错误记录',
+	diagnosticsClear: '清空错误记录',
+	diagnosticsLatestTemplate: '{{count}} 条 · 最近 {{time}} · {{message}}',
 	settingsBilibili: 'Bilibili',
 	settingsCookie: 'Bilibili cookie（可选）',
 	settingsCookieDesc:

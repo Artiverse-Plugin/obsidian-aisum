@@ -6,6 +6,8 @@ import { DISTILL_CONCURRENCY_MAX } from '../services/llm';
 import { resolveCompatMode, validateExtraBody } from '../services/openai-client';
 import { ACCENT_COLORS, DEFAULT_FILE_NAME_TEMPLATE } from '../types';
 import type { AccentColor } from '../types';
+import { clearErrors, getErrors } from '../utils/diagnostics';
+import { formatShortDateTime, truncate } from '../utils/text';
 import { dropdownRow, numberRow, toggleRow } from './builders';
 import { numberValidator, populateValidatedSetting } from './helpers';
 import type { AiSummarySettingTab } from './index';
@@ -170,5 +172,29 @@ export function buildExtraBody(setting: Setting, tab: AiSummarySettingTab): void
 			tab.plugin.settings.extraBody = value.trim();
 			await tab.plugin.saveSettings();
 		},
+	});
+}
+
+/** 最近错误诊断（本地内存缓冲，不落盘）：展示最近一条错误与总数，清空后重绘 */
+export function buildDiagnostics(setting: Setting, tab: AiSummarySettingTab): void {
+	setting.setName(t('settingsDiagnostics')).setDesc(t('settingsDiagnosticsDesc'));
+	setting.addExtraButton((button) =>
+		button.setIcon('x').setTooltip(t('diagnosticsClear')).onClick(() => {
+			clearErrors();
+			tab.rerender();
+		}),
+	);
+	const render = (): string => {
+		const errors = getErrors();
+		if (errors.length === 0) return t('diagnosticsEmpty');
+		const latest = errors[errors.length - 1]!;
+		return t('diagnosticsLatestTemplate', {
+			time: formatShortDateTime(new Date(latest.time)),
+			count: errors.length,
+			message: truncate(latest.message, 120),
+		});
+	};
+	setting.addText((text) => {
+		text.setDisabled(true).setPlaceholder(t('diagnosticsEmpty')).setValue(render());
 	});
 }

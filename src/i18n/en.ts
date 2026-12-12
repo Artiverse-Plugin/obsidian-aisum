@@ -425,6 +425,12 @@ export const en: Messages = {
 	settingsShowHistory: 'Show recent summaries panel',
 	settingsShowHistoryDesc:
 		'List recent summary notes at the bottom of the summary page; click to open or re-summarize. The number of entries is set under "History entries"',
+	settingsDiagnostics: 'Recent errors',
+	settingsDiagnosticsDesc:
+		'Latest error and total count (in-memory only, not saved or sent; clearing keeps only new errors)',
+	diagnosticsEmpty: 'No errors recorded',
+	diagnosticsClear: 'Clear error log',
+	diagnosticsLatestTemplate: '{{count}} entries · latest {{time}} · {{message}}',
 	settingsBilibili: 'Bilibili',
 	settingsCookie: 'Bilibili cookie (optional)',
 	settingsCookieDesc:

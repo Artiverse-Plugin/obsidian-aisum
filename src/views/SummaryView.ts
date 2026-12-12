@@ -9,6 +9,7 @@ import { askExistingSummary } from '../ui/ConfirmModal';
 import { DEFAULT_SETTINGS, VIEW_TYPE_AI_SUMMARY } from '../types';
 import type { SubtitleResult, SummaryResult, SummaryStage, SubtitleTrack, VideoMeta, VideoPage } from '../types';
 import { composeSummaryMarkdown, formatError } from '../utils/text';
+import { recordError } from '../utils/diagnostics';
 import { HistoryPanelView } from './history-panel';
 import { MetaCardView } from './meta-card';
 import { QueuePanelView } from './queue-panel';
@@ -353,6 +354,8 @@ export class SummaryView extends ItemView {
 
 	private showError(message: string): void {
 		this.shownError = message;
+		// 记录到本地诊断缓冲（设置页「最近错误」可查看；不落盘、不上传）
+		recordError(message);
 		this.dom.showError(message);
 	}
 

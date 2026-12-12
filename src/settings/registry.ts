@@ -12,6 +12,7 @@ import {
 	buildAutoCopySummary,
 	buildCompatMode,
 	buildDanmakuSampleLimit,
+	buildDiagnostics,
 	buildDistillConcurrency,
 	buildExtraBody,
 	buildExtraInstructions,
@@ -92,6 +93,7 @@ export const SEARCH_ALIASES: Partial<Record<keyof Messages, string[]>> = {
 	settingsAccent: ['accent', '强调色', '主题色', 'color', '颜色'],
 	settingsShowCover: ['cover', '封面', '缩略图'],
 	settingsShowHistory: ['history', '历史', '最近总结', 'recent', 'panel', '面板'],
+	settingsDiagnostics: ['diagnostics', '诊断', '错误', 'error', '日志'],
 	settingsCookie: ['cookie', '登录', 'bilibili'],
 	settingsCheckCookie: ['cookie', '登录', '校验'],
 };
@@ -265,6 +267,7 @@ export const SETTING_SECTIONS: {
 			{ nameKey: 'settingsAccent', descKey: 'settingsAccentDesc', build: buildAccentColor },
 			{ nameKey: 'settingsShowCover', descKey: 'settingsShowCoverDesc', build: buildShowCover },
 			{ nameKey: 'settingsShowHistory', descKey: 'settingsShowHistoryDesc', build: buildShowHistory },
+			{ nameKey: 'settingsDiagnostics', descKey: 'settingsDiagnosticsDesc', build: buildDiagnostics },
 		],
 	},
 	{
