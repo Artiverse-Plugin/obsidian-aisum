@@ -601,6 +601,16 @@ describe('matchExistingSummaryNames', () => {
 	it('无匹配返回空数组', () => {
 		expect(matchExistingSummaryNames(['x.md', `${base}-随机.md`], base)).toEqual([]);
 	});
+	it('相等后缀键时比较器返回 0（保持稳定顺序，不依赖引擎排序实现）', () => {
+		const suffix = `${base}-20250101-090000.md`;
+		const names = [`${base}.md`, suffix, suffix, `${base}-20250102-100000.md`];
+		expect(matchExistingSummaryNames(names, base)).toEqual([
+			`${base}-20250102-100000.md`,
+			suffix,
+			suffix,
+			`${base}.md`,
+		]);
+	});
 });
 
 describe('buildBaseName（文件名模板）', () => {

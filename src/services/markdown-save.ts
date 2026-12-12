@@ -49,7 +49,8 @@ export function matchExistingSummaryNames(names: string[], base: string): string
 	return matched.sort((a, b) => {
 		const keyA = a === exactName ? '' : a.slice(prefix.length, -3);
 		const keyB = b === exactName ? '' : b.slice(prefix.length, -3);
-		return keyA < keyB ? 1 : -1;
+		// 相等键必须返回 0：非法比较器（永不返回 0）在引擎排序行为变化时会错序「最新一份」
+		return keyA < keyB ? 1 : keyA > keyB ? -1 : 0;
 	});
 }
 
