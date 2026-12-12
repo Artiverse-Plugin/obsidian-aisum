@@ -54,6 +54,48 @@ export interface VideoResource {
 const REQUEST_MAX_ATTEMPTS = 3;
 const REQUEST_RETRY_BASE_DELAY_MS = 800;
 
+/** 视频元数据 / 字幕轨道的会话内缓存有效期（毫秒）：B 站元数据稳定，短窗缓存可显著降低重复请求与风控暴露 */
+const CACHE_TTL_MS = 30 * 60 * 1000;
+
+interface CacheEntry<T> {
+	value: T;
+	expiresAt: number;
+}
+
+/** 会话内 LRU 缓存（容量小、命中即提升）：键 → 值 + 过期时间；用于重复总结同一视频时省去元数据/轨道请求 */
+const resourceCache = new Map<string, CacheEntry<VideoResource>>();
+const tracksCache = new Map<string, CacheEntry<{ tracks: SubtitleTrack[]; chapters: VideoChapter[] }>>();
+
+/** 读取未过期的缓存条目（导出供单元测试） */
+export function lookupCache<T>(cache: Map<string, CacheEntry<T>>, key: string): T | null {
+	const entry = cache.get(key);
+	if (!entry) return null;
+	if (Date.now() > entry.expiresAt) {
+		cache.delete(key);
+		return null;
+	}
+	// LRU：命中提升到末尾，容量淘汰时先出最旧
+	cache.delete(key);
+	cache.set(key, entry);
+	return entry.value;
+}
+
+/** 写入缓存并按容量淘汰最旧条目（导出供单元测试） */
+export function putCache<T>(cache: Map<string, CacheEntry<T>>, key: string, value: T, capacity = 8): void {
+	cache.delete(key);
+	cache.set(key, { value, expiresAt: Date.now() + CACHE_TTL_MS });
+	if (cache.size > capacity) {
+		const oldest = cache.keys().next().value;
+		if (oldest !== undefined) cache.delete(oldest);
+	}
+}
+
+/** 清空会话内 B 站数据缓存（导出供单元测试） */
+export function resetBilibiliCache(): void {
+	resourceCache.clear();
+	tracksCache.clear();
+}
+
 /**
  * GET 请求并返回 { status, text }；网络级失败自动指数退避重试。
  * requestUrl 传 throw: false 时仅网络层错误会抛出（HTTP 错误状态由调用方按业务处理）。
@@ -202,14 +244,20 @@ async function fetchVideoResourceByPage(bvid: string, cookie: string, signal?: A
 	throw new BilibiliError(t('errMetaParsePage'));
 }
 
-/** 获取视频元数据：先走公开接口，失败时尝试页面解析兜底 */
+/** 获取视频元数据：先走公开接口，失败时尝试页面解析兜底；会话内短窗缓存（元数据为公开数据，与 cookie 无关） */
 export async function fetchVideoResource(bvid: string, cookie: string, signal?: AbortSignal): Promise<VideoResource> {
+	const cached = lookupCache(resourceCache, bvid);
+	if (cached) return cached;
 	try {
-		return await fetchVideoResourceByApi(bvid, cookie, signal);
+		const resource = await fetchVideoResourceByApi(bvid, cookie, signal);
+		putCache(resourceCache, bvid, resource);
+		return resource;
 	} catch (apiError) {
 		throwIfCancelled(signal);
 		try {
-			return await fetchVideoResourceByPage(bvid, cookie, signal);
+			const resource = await fetchVideoResourceByPage(bvid, cookie, signal);
+			putCache(resourceCache, bvid, resource);
+			return resource;
 		} catch (pageError) {
 			if (pageError instanceof CancelledError) throw pageError;
 			throw new BilibiliError(
@@ -219,13 +267,16 @@ export async function fetchVideoResource(bvid: string, cookie: string, signal?: 
 	}
 }
 
-/** 通过 x/player/v2 接口获取字幕轨道列表与视频看点（同一响应，无额外请求） */
+/** 通过 x/player/v2 接口获取字幕轨道列表与视频看点（同一响应，无额外请求）；会话内短窗缓存（cookie 影响 AI 轨道可见性，随键区分） */
 export async function fetchSubtitleTracks(
 	bvid: string,
 	cid: number,
 	cookie: string,
 	signal?: AbortSignal,
 ): Promise<{ tracks: SubtitleTrack[]; chapters: VideoChapter[] }> {
+	const cacheKey = `${bvid}:${cid}:${cookie ? 1 : 0}`;
+	const cached = lookupCache(tracksCache, cacheKey);
+	if (cached) return cached;
 	const envelope = await getApiEnvelope(
 		`https://api.bilibili.com/x/player/v2?bvid=${bvid}&cid=${cid}`,
 		cookie,
@@ -245,7 +296,9 @@ export async function fetchSubtitleTracks(
 			isAi: lan.startsWith('ai'),
 		});
 	}
-	return { tracks, chapters: extractChapters(envelope.data) };
+	const result = { tracks, chapters: extractChapters(envelope.data) };
+	putCache(tracksCache, cacheKey, result);
+	return result;
 }
 
 /** 按设置中的语言优先级挑选字幕轨道；无匹配时回退到第一条可用轨道 */

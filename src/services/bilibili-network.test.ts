@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, type Mock } from 'vitest';
+import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { requestUrl } from 'obsidian';
 import {
 	BilibiliError,
@@ -7,6 +7,7 @@ import {
 	fetchSubtitleContent,
 	fetchSubtitleForCid,
 	fetchVideoResource,
+	resetBilibiliCache,
 	resolveBvid,
 } from './bilibili';
 
@@ -54,6 +55,10 @@ function subtitleBody(...lines: [number, string][]): string {
 }
 
 describe('网络层：requestUrl 桩驱动的集成测试', () => {
+	beforeEach(() => {
+		// 缓存为模块级状态：每个用例从干净状态开始，避免跨用例泄漏
+		resetBilibiliCache();
+	});
 	it('view 接口成功：返回元数据与分P列表', async () => {
 		stubResponses({ status: 200, text: JSON.stringify({ code: 0, data: VIEW_DATA }) });
 		const resource = await fetchVideoResource('BV1abcDEFghi', '', undefined);
@@ -178,5 +183,39 @@ describe('网络层：requestUrl 桩驱动的集成测试', () => {
 		expect(result.tracks.length).toBe(2);
 		expect(result.subtitle.text).toContain('全文句');
 		expect(result.chapters).toEqual([]);
+	});
+
+	it('会话缓存：第二次取同一视频不再发起元数据/轨道请求（命中缓存）', async () => {
+		resetBilibiliCache();
+		const urls: string[] = [];
+		requestUrlMock.mockImplementation(async (options: { url: string }) => {
+			urls.push(options.url);
+			if (urls.length === 1) return { status: 200, text: JSON.stringify({ code: 0, data: VIEW_DATA }) };
+			if (urls.length === 2) return { status: 200, text: JSON.stringify({ code: 0, data: PLAYER_DATA }) };
+			return { status: 200, text: subtitleBody([0, '全文句']) };
+		});
+		const first = await fetchResourceByBvid('BV1abcDEFghi', '', 'zh-CN');
+		const second = await fetchResourceByBvid('BV1abcDEFghi', '', 'zh-CN');
+		expect(second.resource.meta.title).toBe(first.resource.meta.title);
+		// 命中缓存：元数据与轨道接口只请求一次（字幕内容每次仍下载）
+		expect(urls.filter((url) => url.includes('x/web-interface/view'))).toHaveLength(1);
+		expect(urls.filter((url) => url.includes('x/player/v2'))).toHaveLength(1);
+	});
+
+	it('会话缓存：清空缓存后重新取数（resetBilibiliCache 强制回源）', async () => {
+		let calls = 0;
+		requestUrlMock.mockImplementation(async () => {
+			calls++;
+			if (calls === 1) return { status: 200, text: JSON.stringify({ code: 0, data: VIEW_DATA }) };
+			if (calls === 2) return { status: 200, text: JSON.stringify({ code: 0, data: PLAYER_DATA }) };
+			return { status: 200, text: subtitleBody([0, '全文句']) };
+		});
+		await fetchResourceByBvid('BV1abcDEFghi', '', 'zh-CN');
+		resetBilibiliCache();
+		// 桩计数归零：第二轮从元数据接口重新开始
+		calls = 0;
+		await fetchResourceByBvid('BV1abcDEFghi', '', 'zh-CN');
+		// 清空后元数据/轨道重新发起：第二轮又消耗 3 次接口请求（元数据 + 轨道 + 字幕内容）
+		expect(calls).toBe(3);
 	});
 });
