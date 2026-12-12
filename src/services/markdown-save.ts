@@ -230,6 +230,16 @@ export async function saveSummaryToFile(
 	return { path: normalizePath(path), action: 'created' };
 }
 
+/** 笔记路径 → 伴生文件路径（同目录、同名主体）：按实际扩展名剥离，不假设 .md */
+function siblingPath(notePath: string, suffix: string): string {
+	const slash = Math.max(notePath.lastIndexOf('/'), notePath.lastIndexOf('\\'));
+	const base = slash >= 0 ? notePath.slice(slash + 1) : notePath;
+	const dot = base.lastIndexOf('.');
+	const stem = dot > 0 ? base.slice(0, dot) : base;
+	const dir = slash >= 0 ? notePath.slice(0, slash + 1) : '';
+	return `${dir}${stem}${suffix}`;
+}
+
 /**
  * 保存 Anki 导入用 CSV（与总结同目录、同文件名主体；同名直接覆盖——CSV 为可再生成的派生数据）。
  * notePath 为总结笔记的路径：提供时 CSV 跟随该笔记。输出目录或文件名模板含日期变量时，
@@ -244,8 +254,8 @@ export async function saveAnkiCsv(
 ): Promise<string> {
 	let path: string;
 	if (notePath) {
-		// 笔记已存在，其目录无需创建；去掉 .md 扩展名后接 -anki.csv
-		path = `${notePath.slice(0, -3)}-anki.csv`;
+		// 笔记已存在，其目录无需创建；按实际扩展名剥离后接 -anki.csv
+		path = siblingPath(notePath, '-anki.csv');
 	} else {
 		const dir = resolveOutputDir(settings.outputDir);
 		await ensureFolder(app, dir);

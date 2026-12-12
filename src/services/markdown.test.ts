@@ -579,6 +579,18 @@ describe('saveAnkiCsv', () => {
 		expect(path).toBe('X-anki.csv');
 		expect(app.file(path)?.content).toBe(csv);
 	});
+	it('非 .md 扩展名的笔记（.markdown）：按实际扩展名剥离，CSV 仍落在同目录同名主体', async () => {
+		const app = createStubApp([{ path: '归档/2026/名字.markdown', content: '# 笔记' }]);
+		const path = await saveAnkiCsv(
+			app.app,
+			{ ...settings, outputDir: 'AI总结' },
+			meta,
+			csv,
+			'归档/2026/名字.markdown',
+		);
+		expect(path).toBe('归档/2026/名字-anki.csv');
+		expect(app.file(path)?.content).toBe(csv);
+	});
 });
 
 describe('matchExistingSummaryNames', () => {
