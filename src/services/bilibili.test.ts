@@ -388,4 +388,12 @@ describe('mergeSubtitleLines', () => {
 		]);
 		expect(out).toEqual(['[00:05] A', '[00:30] B']);
 	});
+	it('交错字幕：同内容隔行重复（中间夹不同内容行、时间差在窗口内）也能去重', () => {
+		const out = mergeSubtitleLines([
+			{ from: 10, content: '同一句', order: 0 },
+			{ from: 11, content: '另一句', order: 0 },
+			{ from: 12, content: '同一句', order: 1 },
+		]);
+		expect(out).toEqual(['[00:10] 同一句', '[00:11] 另一句']);
+	});
 });

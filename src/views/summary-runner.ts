@@ -17,27 +17,23 @@ import type {
 	VideoPage,
 } from '../types';
 import { CancelledError } from '../utils/net';
-import { describeError, formatError, linkifyTimestamps } from '../utils/text';
-import {
-	fetchResourceByBvid,
-	fetchSubtitleContent,
-	fetchSubtitleForCid,
-	parsePageParam,
-	withPageMeta,
-} from '../services/bilibili';
+import { describeError, formatError } from '../utils/text';
+import { fetchSubtitleContent, fetchSubtitleForCid, parsePageParam, withPageMeta } from '../services/bilibili';
 import type { VideoResource } from '../services/bilibili';
 import { fetchDanmaku, resolveDanmakuSampleLimit } from '../services/danmaku';
-import { summarizeVideo } from '../services/llm';
-import type { SummarizeProgress } from '../services/llm';
 import { getConfigError, toChatParams } from '../services/openai-client';
 import { BatchQueueState, resolveBatchBvids } from '../services/queue';
 import type { QueueItem } from '../services/queue';
 import type { SaveOutcome, ExistingSummaryChoice } from '../services/markdown';
 import type { ExistingSummaryAnswer } from '../ui/ConfirmModal';
+import { runManualFlow, runSingleFlow } from './runner-entry';
+import type { EntryFlowDeps } from './runner-entry';
 import { copyResultFlow, saveResultFlow } from './runner-save';
 import type { SaveFlowDeps } from './runner-save';
 import { retryAllFailedFlow, retryQueueItemFlow, runBatchFlow } from './runner-batch';
 import type { BatchFlowDeps } from './runner-batch';
+import { summarizeAndFinishFlow } from './runner-finish';
+import type { FinishFlowDeps } from './runner-finish';
 import type { SummaryMode } from './summary-dom';
 
 /**
@@ -117,14 +113,6 @@ export interface SummaryRunnerEvents {
 	onTaskStart?: () => void;
 	/** 有笔记写入：历史面板需要刷新 */
 	onHistoryStale?: () => void;
-}
-
-/** 总结阶段的进度详情：分段提炼 / 要点压缩显示 i/n，汇总生成显示固定文案，单次调用没有详情 */
-function progressDetail(progress: SummarizeProgress): string | undefined {
-	if (progress.phase === 'final') return t('statusFinalizing');
-	if (progress.total <= 1) return undefined;
-	const params = { current: progress.current, total: progress.total };
-	return progress.phase === 'merge' ? t('statusMergeTemplate', params) : t('statusSegmentTemplate', params);
 }
 
 export class SummaryRunner {
@@ -415,62 +403,29 @@ export class SummaryRunner {
 
 	/** 手动转写流程：跳过 Bilibili 抓取，直接对粘贴的文本生成总结 */
 	private async runManual(request: RunRequest, signal: AbortSignal): Promise<void> {
-		const transcript = request.transcript.trim();
-		if (!transcript) {
-			this.events.onError?.(t('errEmptyTranscript'));
-			this.setStage('error', t('errEmptyTranscript'));
-			return;
-		}
-		// 「编辑字幕」转入时保留来源视频的元数据与 bvid：总结仍归属原视频（可更新同一笔记）
-		const source = request.sourceMeta;
-		const meta: VideoMeta = {
-			bvid: source?.bvid ?? '',
-			title: request.title.trim() || source?.title || t('manualDefaultTitle'),
-			author: source?.author ?? t('untitledAuthor'),
-			publishDate: source?.publishDate ?? 0,
-			duration: source?.duration ?? 0,
-			desc: source?.desc ?? '',
-			cover: source?.cover ?? '',
-			url: request.url.trim(),
-			source: source ? 'bilibili' : 'manual',
-		};
-		const subtitle: SubtitleResult = {
-			text: transcript,
-			trackLan: 'manual',
-			trackDoc: t('manualTrackDoc'),
-			lineCount: transcript.split('\n').filter((line) => line.trim()).length,
-		};
-		const context: RunContext = {
-			meta,
-			page: null,
-			tracks: [],
-			pages: [],
-			activePageCid: null,
-			chapters: [],
-			danmaku: null,
-		};
-		this.setStage('summarize');
-		this.events.onMeta?.(context, subtitle);
-		await this.summarizeAndFinish(context, subtitle, [], signal);
+		await runManualFlow(
+			this.createEntryDeps(),
+			{ transcript: request.transcript, title: request.title, url: request.url, sourceMeta: request.sourceMeta },
+			signal,
+		);
 	}
 
 	/** 单视频全流程；pageNumber 为输入 URL 中 ?p= 指定的分P */
 	private async runSingle(bvid: string, signal?: AbortSignal, pageNumber?: number): Promise<void> {
-		const settings = this.settings();
-		const { resource, subtitle, tracks, chapters } = await fetchResourceByBvid(
-			bvid,
-			settings.bilibiliCookie,
-			settings.subtitleLangPrefs,
-			(stage) => this.setStage(stage),
-			signal,
-			pageNumber,
-			settings.subtitleMergeMode === 'merge',
-		);
-		const notes: string[] = [];
-		const context = this.contextForResource(resource, tracks, chapters);
-		this.events.onMeta?.(context, subtitle);
-		context.danmaku = await this.fetchDanmaku(resource.cid, notes, signal);
-		await this.summarizeAndFinish(context, subtitle, notes, signal);
+		await runSingleFlow(this.createEntryDeps(), bvid, signal, pageNumber);
+	}
+
+	/** 入口流程依赖注入 */
+	private createEntryDeps(): EntryFlowDeps {
+		return {
+			settings: () => this.settings(),
+			events: this.events,
+			setStage: (stage, detail) => this.setStage(stage, detail),
+			fetchDanmaku: (cid, notes, signal) => this.fetchDanmaku(cid, notes, signal),
+			contextForResource: (resource, tracks, chapters) => this.contextForResource(resource, tracks, chapters),
+			summarizeAndFinish: (context, subtitle, notes, signal, options) =>
+				this.summarizeAndFinish(context, subtitle, notes, signal, options),
+		};
 	}
 
 	/** 由已获取的资源组装条目上下文（当前分P取 resource.cid 对应的那一项；单P视频同样有 P1） */
@@ -504,9 +459,9 @@ export class SummaryRunner {
 	}
 
 	/**
-	 * 总结阶段共用流程：生成（流式可选）→ 时间戳链接化（可选）→ 结果事件 → 状态 →（自动）保存 → 历史。
-	 * context（含弹幕）与 notes 属于本次总结的条目；展示状态随结果一起切换。
-	 * options.openNote 为 false 时（批量条目）自动保存不打开笔记。
+	 * 总结阶段共用流程（收尾逻辑见 runner-finish.ts）：生成（流式可选）→ 时间戳链接化（可选）
+	 * → 结果事件 → 状态 →（自动）保存 → 历史。context（含弹幕）与 notes 属于本次总结的条目；
+	 * 展示状态随结果一起切换。options.openNote 为 false 时（批量条目）自动保存不打开笔记。
 	 * 并发批量（并发度 >1）中不使用流式预览：多个任务的增量会互相交错混入同一预览区。
 	 */
 	private async summarizeAndFinish(
@@ -516,77 +471,27 @@ export class SummaryRunner {
 		signal?: AbortSignal,
 		options: { openNote?: boolean } = {},
 	): Promise<SaveOutcome | null> {
-		const { meta, page } = context;
-		const settings = this.settings();
-		const useStreamPreview = settings.streamOutput && !(this.isBatchRun && this.effectiveConcurrency() > 1);
-		const outcome = await summarizeVideo(settings, meta, subtitle.text, {
-			onProgress: (progress) => {
-				// 进入总结调用即显示「总结中…」；有分段 / 压缩时附带进度详情
-				this.setStage('summarize', progressDetail(progress));
+		return summarizeAndFinishFlow(this.createFinishDeps(), context, subtitle, notes, signal, options);
+	}
+
+	/** 总结收尾流程依赖注入 */
+	private createFinishDeps(): FinishFlowDeps {
+		return {
+			settings: () => this.settings(),
+			effectiveConcurrency: () => this.effectiveConcurrency(),
+			isBatchRun: () => this.isBatchRun,
+			setStage: (stage, detail) => this.setStage(stage, detail),
+			events: this.events,
+			createStreamHandler: () => this.createStreamHandler(),
+			save: (result, options) => this.save(result, options),
+			copyResult: (result) => copyResultFlow(this.createSaveDeps(), result),
+			// 结果就绪：记录展示状态（结果引用、条目上下文、保存路径复位）
+			presentResult: (result, context) => {
+				this.lastResult = result;
+				this.lastSavedPath = null;
+				this.displayed = context;
 			},
-			signal,
-			onDelta: useStreamPreview ? this.createStreamHandler() : undefined,
-			danmaku: context.danmaku ?? undefined,
-			chapters: context.chapters,
-		});
-		if (outcome.chunked) {
-			notes.push(t('chunkedNote', { count: outcome.chunkCount }));
-		}
-		if (outcome.mergeLevels > 0) {
-			notes.push(t('mergeNote', { count: outcome.chunkCount, levels: outcome.mergeLevels }));
-		}
-		if (outcome.mergeOverflow) {
-			notes.push(t('mergeOverflowNote'));
-		}
-		if (outcome.failedChunks > 0) {
-			notes.push(t('chunkFailedNote', { count: outcome.failedChunks }));
-		}
-		if (outcome.usage) {
-			notes.push(
-				t('usageNote', {
-					prompt: outcome.usage.promptTokens,
-					completion: outcome.usage.completionTokens,
-					total: outcome.usage.totalTokens,
-				}),
-			);
-		}
-		// 合并多轨道时部分轨道下载失败：如实说明跳过的轨道数
-		if (subtitle.mergeFailedTracks) {
-			notes.push(t('mergeFailedTrackNote', { count: subtitle.mergeFailedTracks }));
-		}
-
-		// 时间戳跳转链接：超出被总结内容时长的时间戳不转换。多P视频按该分P自身的时长过滤，
-		// 接口未返回分P时长时退回整视频时长（meta.duration 始终是整视频时长）
-		const durationLimit = page && page.duration > 0 ? page.duration : meta.duration;
-		const result: SummaryResult = {
-			meta,
-			subtitle,
-			// 「时间戳跳转链接」关闭，或手动转写无视频链接时跳过时间戳链接化
-			summary:
-				meta.url && settings.linkTimestamps
-					? linkifyTimestamps(outcome.summary, meta.url, durationLimit)
-					: outcome.summary,
-			notes,
-			usage: outcome.usage,
-			chunkCount: outcome.chunkCount,
 		};
-		this.lastResult = result;
-		this.lastSavedPath = null;
-		this.displayed = context;
-		// 流式输出到此结束（视图移除流式样式后再渲染结果）；未启用流式时为空操作
-		this.events.onStreamEnd?.();
-		this.events.onResult?.(result);
-		this.setStage('success', t('statusDoneFull'));
-
-		// 自动复制：失败只提示，不影响后续保存
-		if (settings.autoCopySummary) await copyResultFlow(this.createSaveDeps(), result);
-
-		const saveOutcome = settings.autoSave ? await this.save(result, { openNote: options.openNote }) : null;
-		// 批量路径在队列结束后统一刷新历史，避免每条完成都全库扫描
-		if (!this.isBatchRun) {
-			this.events.onHistoryStale?.();
-		}
-		return saveOutcome;
 	}
 
 	/** 创建流式输出回调：开始时通知视图进入流式展示，增量原样转发（节流由视图负责） */
