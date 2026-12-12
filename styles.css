@@ -1186,6 +1186,25 @@ a.aisum-meta-title:hover {
 	outline: none;
 }
 
+.aisum-history-sort {
+	background: none;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-s, 4px);
+	color: var(--text-muted);
+	cursor: pointer;
+	font-size: 11px;
+	line-height: 1.4;
+	margin-top: 8px;
+	padding: 3px 8px;
+	width: 100%;
+	box-sizing: border-box;
+}
+
+.aisum-history-sort:hover {
+	border-color: var(--aisum-accent);
+	color: var(--aisum-accent);
+}
+
 .aisum-history-item-side {
 	display: flex;
 	flex: 0 0 auto;

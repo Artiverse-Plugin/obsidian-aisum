@@ -128,6 +128,8 @@ export const en: Messages = {
 	historyTitle: 'Recent summaries',
 	historyCountTemplate: '{{count}} entries',
 	historySearchPlaceholder: 'Search title or BV',
+	historySortTime: 'Sort by time',
+	historySortTokens: 'Sort by usage',
 	historyTokensTemplate: '{{total}} tokens',
 	historyNoMatch: 'No matching entries',
 

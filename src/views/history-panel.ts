@@ -12,17 +12,30 @@ export class HistoryPanelView {
 	private readonly onOpen: (entry: HistoryEntry) => void;
 	/** 全量条目（渲染时按搜索词过滤） */
 	private entries: HistoryEntry[] = [];
-	/** 搜索词（标题 / BV 号 / 路径 子串匹配） */
+	/** 搜索词（标题 / BV 号 子串匹配） */
 	private query = '';
-	/** 面板骨架（标题 + 搜索框 + 汇总行）；首次渲染时建立后不再重建 */
+	/** 排序：false 按修改时间降序（默认），true 按 token 用量降序 */
+	private sortByTokens = false;
+	/** 面板骨架（标题 + 排序切换 + 搜索框 + 汇总行）；首次渲染时建立后不再重建 */
 	private readonly listEl: HTMLElement;
 	private readonly metaEl: HTMLElement;
+	private readonly sortEl: HTMLElement;
 
 	constructor(container: HTMLElement, onOpen: (entry: HistoryEntry) => void) {
 		this.container = container;
 		this.onOpen = onOpen;
 		const head = container.createDiv({ cls: 'aisum-panel-head' });
 		head.createEl('h3', { text: t('historyTitle') });
+		this.sortEl = head.createEl('button', {
+			cls: 'aisum-history-sort',
+			text: t('historySortTime'),
+			attr: { type: 'button', title: t('historySortTokens') },
+		});
+		this.sortEl.addEventListener('click', () => {
+			this.sortByTokens = !this.sortByTokens;
+			this.sortEl.setText(this.sortByTokens ? t('historySortTokens') : t('historySortTime'));
+			this.drawList();
+		});
 		const search = head.createEl('input', {
 			cls: 'aisum-history-search',
 			attr: { type: 'text', placeholder: t('historySearchPlaceholder'), 'aria-label': t('historySearchPlaceholder') },
@@ -40,7 +53,7 @@ export class HistoryPanelView {
 		this.drawList();
 	}
 
-	/** 按当前搜索词过滤条目并重绘列表区与汇总行（仅匹配标题与 BV 号，不匹配完整 vault 路径） */
+	/** 按当前搜索词过滤条目并重绘列表区与汇总行 */
 	private drawList(): void {
 		const shown = this.query
 			? this.entries.filter(
@@ -48,22 +61,31 @@ export class HistoryPanelView {
 						entry.title.toLowerCase().includes(this.query) || entry.bvid.toLowerCase().includes(this.query),
 				)
 			: this.entries;
+		// 排序：按用量时用量未返回的条目沉底，其余按用量降序；默认按修改时间降序
+		const sorted = [...shown].sort((a, b) => {
+			if (this.sortByTokens) {
+				const aTokens = a.tokensTotal ?? -1;
+				const bTokens = b.tokensTotal ?? -1;
+				return bTokens - aTokens;
+			}
+			return b.updated - a.updated;
+		});
 		const list = this.listEl;
 		list.empty();
-		if (shown.length === 0) {
+		if (sorted.length === 0) {
 			this.metaEl.setText(t('historyNoMatch'));
 			this.container.show();
 			return;
 		}
 		// 用量汇总：服务商未返回用量的条目按 0 计，仅作参考
-		const withUsage = shown.filter((entry) => entry.tokensTotal !== null);
+		const withUsage = sorted.filter((entry) => entry.tokensTotal !== null);
 		if (withUsage.length > 0) {
 			const total = withUsage.reduce((sum, entry) => sum + (entry.tokensTotal ?? 0), 0);
 			this.metaEl.setText(t('historyTokensTemplate', { total: formatCount(total) }));
 		} else {
-			this.metaEl.setText(t('historyCountTemplate', { count: shown.length }));
+			this.metaEl.setText(t('historyCountTemplate', { count: sorted.length }));
 		}
-		for (const entry of shown) {
+		for (const entry of sorted) {
 			const item = list.createEl('button', {
 				cls: 'aisum-history-item',
 				attr: { type: 'button', title: entry.path },

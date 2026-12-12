@@ -149,6 +149,8 @@ export const zh = {
 	historyTitle: '最近总结',
 	historyCountTemplate: '共 {{count}} 条',
 	historySearchPlaceholder: '搜索标题或 BV 号',
+	historySortTime: '按时间排序',
+	historySortTokens: '按用量排序',
 	historyTokensTemplate: '{{total}} tokens',
 	historyNoMatch: '无匹配条目',
 
