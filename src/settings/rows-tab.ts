@@ -5,7 +5,7 @@
 import { Notice, type Setting } from 'obsidian';
 import { t } from '../i18n';
 import { LOCALE_OPTIONS } from '../i18n/registry';
-import { describeError } from '../utils/text';
+import { formatError } from '../utils/text';
 import { testConnection, toChatParams } from '../services/openai-client';
 import {
 	addPromptPreset,
@@ -136,7 +136,7 @@ export function buildTestApi(setting: Setting, tab: AiSummarySettingTab): void {
 				const reply = await testConnection(toChatParams(tab.plugin.settings));
 				new Notice(t('noticeTestOk', { reply: reply.slice(0, 60) }));
 			} catch (error) {
-				new Notice(`${t('noticeTestFail')}${describeError(error)}`, 8000);
+				new Notice(formatError('noticeTestFail', error), 8000);
 			} finally {
 				button.setDisabled(false);
 				button.setButtonText(t('btnTest'));

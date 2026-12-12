@@ -7,7 +7,7 @@ import { t } from '../i18n';
 import { DEFAULT_SETTINGS } from '../types';
 import { checkCookieLogin } from '../services/bilibili';
 import { resolvePromptTemplate } from '../services/llm';
-import { describeError } from '../utils/text';
+import { formatError } from '../utils/text';
 import type { AiSummarySettingTab } from './index';
 import { applyToActivePromptPreset } from './profiles';
 import { numberRow, profileMirrorNumberRow, profileMirrorTextRow } from './builders';
@@ -219,7 +219,7 @@ export function buildCheckCookie(setting: Setting, tab: AiSummarySettingTab): vo
 				const loggedIn = await checkCookieLogin(cookie);
 				new Notice(loggedIn ? t('noticeCookieOk') : t('noticeCookieInvalid'), 8000);
 			} catch (error) {
-				new Notice(`${t('noticeTestFail')}${describeError(error)}`, 8000);
+				new Notice(formatError('noticeTestFail', error), 8000);
 			} finally {
 				button.setDisabled(false);
 				button.setButtonText(t('btnTest'));

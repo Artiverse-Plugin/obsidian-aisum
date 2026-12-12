@@ -2,7 +2,7 @@ import { App, Notice, PluginSettingTab, type Setting, type SettingDefinitionItem
 import type AiSummaryPlugin from '../main';
 import { t } from '../i18n';
 import { fetchModels, toChatParams } from '../services/openai-client';
-import { describeError } from '../utils/text';
+import { formatError } from '../utils/text';
 import { SETTING_SECTIONS, SEARCH_ALIASES } from './registry';
 
 export class AiSummarySettingTab extends PluginSettingTab {
@@ -48,7 +48,7 @@ export class AiSummarySettingTab extends PluginSettingTab {
 		try {
 			this.modelChoices = await fetchModels(toChatParams(this.plugin.settings));
 		} catch (error) {
-			new Notice(`${t('noticeModelsFail')}${describeError(error)}`, 8000);
+			new Notice(formatError('noticeModelsFail', error), 8000);
 			return;
 		}
 		this.rerender();

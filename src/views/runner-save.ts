@@ -6,7 +6,7 @@
 import { t } from '../i18n';
 import type { AiSummarySettings, SummaryResult, SummaryStage } from '../types';
 import type { SummaryRunnerEvents, SummaryRunnerHost } from './summary-runner';
-import { composeSummaryMarkdown, describeError, formatError } from '../utils/text';
+import { composeSummaryMarkdown, formatError } from '../utils/text';
 import { saveSummaryToFile, saveTranscriptFile } from '../services/markdown';
 import type { ExistingSummaryChoice, SaveOutcome } from '../services/markdown';
 
@@ -46,7 +46,7 @@ export async function saveResultFlow(
 			try {
 				await saveTranscriptFile(host.app, settings, result.meta, result.subtitle.text);
 			} catch (error) {
-				host.notify(`${t('noticeTranscriptFail')}${describeError(error)}`, 8000);
+				host.notify(formatError('noticeTranscriptFail', error), 8000);
 			}
 		}
 		// 批量条目（openNote: false）始终静默；其余按「保存后打开笔记」设置决定
