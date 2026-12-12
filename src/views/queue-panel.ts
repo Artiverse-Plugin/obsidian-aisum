@@ -1,6 +1,15 @@
 import { setIcon } from 'obsidian';
 import { t } from '../i18n';
-import type { QueueItem } from '../services/queue';
+import type { Messages } from '../i18n/zh';
+import type { QueueItem, QueueItemStatus } from '../services/queue';
+
+/** 队列状态 → 状态文案：新增状态时必须同步登记，未知键显式告警而非静默渲染为「完成」 */
+const STATUS_LABEL_KEYS: Record<QueueItemStatus, keyof Messages> = {
+	pending: 'queuePending',
+	running: 'queueRunning',
+	done: 'statusDone',
+	failed: 'statusFailed',
+};
 
 /** 队列概览文案：「x/总数 已完成」，存在失败项时追加「失败 n」（导出供单元测试） */
 export function queueSummaryText(done: number, failed: number, total: number): string {
@@ -43,15 +52,16 @@ export class QueuePanelView {
 		const head = container.createDiv({ cls: 'aisum-panel-head' });
 		head.createEl('h3', { text: t('queueTitle') });
 		head.createSpan({ cls: 'aisum-panel-meta', text: queueSummaryText(done, failedItems.length, items.length) });
-		const progress = container.createDiv({
-			cls: 'aisum-progress',
-			attr: {
-				role: 'progressbar',
-				'aria-valuemin': '0',
-				'aria-valuemax': String(items.length),
-				'aria-valuenow': String(processed),
-			},
-		});
+			const progress = container.createDiv({
+				cls: 'aisum-progress',
+				attr: {
+					role: 'progressbar',
+					'aria-label': t('queueTitle'),
+					'aria-valuemin': '0',
+					'aria-valuemax': String(items.length),
+					'aria-valuenow': String(processed),
+				},
+			});
 		progress.createSpan({ cls: 'aisum-progress-fill' }).style.width = `${Math.round((processed / items.length) * 100)}%`;
 
 		const list = container.createDiv({ cls: 'aisum-queue-list' });
@@ -80,11 +90,21 @@ export class QueuePanelView {
 				});
 				open.addEventListener('click', () => this.onOpenNote(item.notePath ?? ''));
 			} else {
-				row.createSpan({
-					cls: `aisum-queue-item-status aisum-queue-item-${item.status}`,
-					text: t(item.status === 'pending' ? 'queuePending' : item.status === 'running' ? 'queueRunning' : 'statusDone'),
-				});
-			}
+					const statusKey = STATUS_LABEL_KEYS[item.status];
+					if (statusKey === undefined) {
+						// 防御式兜底：状态机与 UI 脱节时显式告警，绝不静默渲染为「完成」
+						console.warn(`[aisum] 未知队列状态 "${item.status}"，请同步 STATUS_LABEL_KEYS`);
+						row.createSpan({
+							cls: `aisum-queue-item-status aisum-queue-item-unknown`,
+							text: item.status,
+						});
+						continue;
+					}
+					row.createSpan({
+						cls: `aisum-queue-item-status aisum-queue-item-${item.status}`,
+						text: t(statusKey),
+					});
+				}
 		}
 		// 多于一个失败项时提供聚合重试入口（单个失败用行内按钮即可）
 		if (failedItems.length > 1) {
