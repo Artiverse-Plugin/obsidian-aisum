@@ -129,6 +129,9 @@ export class SummaryView extends ItemView {
 	}
 
 	async onClose(): Promise<void> {
+		// 关闭页面即终止进行中的总结：避免编排层继续消耗 API 额度、
+		// 并向已脱离容器的 DOM 树派发事件（取消会触发 cancelled 终态）
+		this.runner.cancel();
 		this.unregisterLocaleChange?.();
 		this.unregisterSettingsChange?.();
 		this.unregisterQueueExternalChange?.();
