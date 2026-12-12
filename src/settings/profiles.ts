@@ -1,5 +1,5 @@
 import { Notice } from 'obsidian';
-import { getLocale, t } from '../i18n';
+import { t } from '../i18n';
 import type AiSummaryPlugin from '../main';
 import { DEFAULT_SETTINGS, DEFAULT_PROMPT_TEMPLATE_EN } from '../types';
 import type { PromptPreset, ProviderProfile } from '../types';
@@ -133,9 +133,9 @@ export function deletePromptPreset(plugin: AiSummaryPlugin, rerender: Rerender):
 	if (first) switchPromptPreset(plugin, first.name, rerender);
 }
 
-/** 将激活预设恢复为内置默认模板（按当前界面语言选择内置模板），并同步顶层镜像 */
+/** 将激活预设恢复为内置默认模板（按持久化的界面语言选择内置模板，数据不随界面语言切换而漂移），并同步顶层镜像 */
 export function restorePromptPresetDefault(plugin: AiSummaryPlugin, rerender: Rerender): void {
-	const builtin = getLocale() === 'en' ? DEFAULT_PROMPT_TEMPLATE_EN : DEFAULT_SETTINGS.promptTemplate;
+	const builtin = plugin.settings.uiLanguage === 'en' ? DEFAULT_PROMPT_TEMPLATE_EN : DEFAULT_SETTINGS.promptTemplate;
 	applyToActivePromptPreset(plugin, (preset) => {
 		preset.template = builtin;
 	});

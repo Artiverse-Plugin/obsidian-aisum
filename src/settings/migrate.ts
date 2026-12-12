@@ -1,4 +1,3 @@
-import { getLocale } from '../i18n';
 import { resolveDanmakuSampleLimit } from '../services/danmaku';
 import { resolveDistillConcurrency } from '../services/llm';
 import { resolveCompatMode } from '../services/openai-client';
@@ -92,7 +91,8 @@ export function migrateSettings(stored: Record<string, unknown>, fromVersion: nu
 
 /** Provider 档案不变量：至少一个档案、activeProvider 指向存在的档案；旧配置迁移为首个档案 */
 function migrateProviders(settings: AiSummarySettings): void {
-	const fallbackName = getLocale() === 'en' ? 'Default' : '默认';
+	// 回退名按持久化的界面语言决定：迁移结果不随执行时的界面语言漂移
+	const fallbackName = settings.uiLanguage === 'en' ? 'Default' : '默认';
 	if (!Array.isArray(settings.providers)) settings.providers = [];
 	settings.providers = settings.providers.filter(
 		(profile): profile is ProviderProfile =>
@@ -140,7 +140,8 @@ function migrateProviders(settings: AiSummarySettings): void {
 
 /** 提示词预设不变量：至少一个预设、activePromptPreset 指向存在的预设；顶层模板为生效预设的镜像 */
 function migratePromptPresets(settings: AiSummarySettings): void {
-	const fallbackName = getLocale() === 'en' ? 'Default' : '默认';
+	// 回退名按持久化的界面语言决定（与 migrateProviders 一致）
+	const fallbackName = settings.uiLanguage === 'en' ? 'Default' : '默认';
 	if (!Array.isArray(settings.promptPresets) || settings.promptPresets.length === 0) {
 		settings.promptPresets = [{ name: fallbackName, template: settings.promptTemplate }];
 		settings.activePromptPreset = fallbackName;
