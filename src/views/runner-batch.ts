@@ -4,6 +4,7 @@
  * 与单视频流程解耦后，批量路径的改动不再需要通读整个编排层。
  */
 import { t } from '../i18n';
+import { isMergeMode } from '../types';
 import type {
 	AiSummarySettings,
 	SummaryStage,
@@ -78,7 +79,7 @@ export async function runBatchItemFlow(
 					(stage) => deps.setStage(stage, progress),
 					signal,
 					undefined,
-					settings.subtitleMergeMode === 'merge',
+					isMergeMode(settings.subtitleMergeMode),
 				),
 			onItemMeta: (meta) => deps.queueState.set(bvid, { title: meta.title }),
 			// 批量条目自动保存时不打开笔记，避免一次批量刷出大量标签页；保存路径记入队列条目供点击打开

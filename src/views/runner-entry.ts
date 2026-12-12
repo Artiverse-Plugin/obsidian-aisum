@@ -3,6 +3,7 @@
  * 从 SummaryRunner 抽出：入口的改动（如新增输入形态）不必通读整个编排层。
  */
 import { t } from '../i18n';
+import { isMergeMode } from '../types';
 import type {
 	AiSummarySettings,
 	SubtitleResult,
@@ -155,7 +156,7 @@ export async function runSingleFlow(
 					(stage) => deps.setStage(stage),
 					signal,
 					pageNumber,
-					settings.subtitleMergeMode === 'merge',
+					isMergeMode(settings.subtitleMergeMode),
 				),
 		},
 		signal,

@@ -9,6 +9,14 @@ export type ConflictStrategy = 'timestamp' | 'overwrite' | 'ask';
 /** 原始字幕保存方式：不保存 / 笔记末尾折叠附录 / 输出目录伴生 .md 文件 */
 export type TranscriptSaveMode = 'off' | 'appendix' | 'file';
 
+/** 多字幕轨道合并模式：关闭单轨道选取 / 按时间轴对齐去重合并 */
+export type SubtitleMergeMode = 'off' | 'merge';
+
+/** 是否启用多轨道合并（判定逻辑单点维护，避免各处重复 === 'merge'） */
+export function isMergeMode(mode: SubtitleMergeMode): boolean {
+	return mode === 'merge';
+}
+
 /**
  * 模型兼容模式（按 API 档案配置）。
  * auto 按模型名判断（o 系 / gpt-5 系按推理模型处理）；standard 始终按常规模型发送参数；
@@ -103,7 +111,7 @@ export interface AiSummarySettings {
 	/** 字幕语言优先级，逗号分隔，例如 “zh-CN, ai-zh, en” */
 	subtitleLangPrefs: string;
 	/** 多字幕轨道合并：开启后按语言优先级选取多条轨道，按时间轴对齐去重后合并总结 */
-	subtitleMergeMode: 'off' | 'merge';
+	subtitleMergeMode: SubtitleMergeMode;
 	/** 是否写入 YAML frontmatter */
 	writeFrontmatter: boolean;
 	/** 同名文件冲突策略 */

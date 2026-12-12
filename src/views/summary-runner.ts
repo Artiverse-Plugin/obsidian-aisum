@@ -6,6 +6,7 @@
  */
 import type { App } from 'obsidian';
 import { t } from '../i18n';
+import { isMergeMode } from '../types';
 import type {
 	AiSummarySettings,
 	SubtitleResult,
@@ -270,7 +271,7 @@ export class SummaryRunner {
 				activePageCid: page.cid,
 				chapters: [],
 				danmaku: null,
-				mergeMode: settings.subtitleMergeMode === 'merge',
+				mergeMode: isMergeMode(settings.subtitleMergeMode),
 				selectedTracks,
 			};
 			await processVideoItem(
@@ -284,7 +285,7 @@ export class SummaryRunner {
 							page.cid,
 							settings.bilibiliCookie,
 							settings.subtitleLangPrefs,
-							settings.subtitleMergeMode === 'merge',
+							isMergeMode(settings.subtitleMergeMode),
 							signal,
 							selectedTracks,
 						),
