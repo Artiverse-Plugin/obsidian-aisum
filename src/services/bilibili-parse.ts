@@ -210,3 +210,11 @@ export function parseBatchInputs(input: string): string[] {
 	}
 	return result;
 }
+
+/**
+ * 协议入口输入归一化：多个链接可用空格、换行或 + 分隔（URL query 中 + 会被解码为空格，
+ * 此处同时防御未解码的 + 字面量）；BV 号 / 短链 / av 号由 parseBatchInputs 混排提取。
+ */
+export function normalizeProtocolInput(input: string): string {
+	return input.replace(/\+/g, ' ').trim();
+}

@@ -5,6 +5,7 @@ import { AiSummarySettingTab } from './settings';
 import { migrateSettings } from './settings/migrate';
 import { extractTranscriptAppendix } from './services/markdown';
 import {
+	normalizeProtocolInput,
 	parseAidFromInput,
 	parseBatchInputs,
 	parseB23Code,
@@ -118,7 +119,7 @@ export default class AiSummaryPlugin extends Plugin {
 		// 外部入口：obsidian://bilibili-aisum?input=<视频链接或 BV 号>
 		// 可配合浏览器书签脚本（bookmarklet）一键把当前页送入总结
 		this.registerObsidianProtocolHandler('bilibili-aisum', (params) => {
-			void this.openSummaryWithInput(params.input ?? params.url ?? params.bv ?? '');
+			void this.openSummaryWithInput(normalizeProtocolInput(params.input ?? params.url ?? params.bv ?? ''));
 		});
 
 		this.settingsTab = new AiSummarySettingTab(this.app, this);

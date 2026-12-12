@@ -7,6 +7,7 @@ import {
 	parseAidFromInput,
 	parseB23Code,
 	parseBatchInputs,
+	normalizeProtocolInput,
 	parseBvidFromInput,
 	parsePageParam,
 	pickSubtitleTrack,
@@ -293,6 +294,16 @@ describe('parseBatchInputs', () => {
 	});
 	it('空输入返回空数组', () => {
 		expect(parseBatchInputs('   ')).toEqual([]);
+	});
+});
+
+describe('normalizeProtocolInput', () => {
+	it('+ 分隔的多个链接归一化为空格分隔', () => {
+		expect(normalizeProtocolInput('BV1abcDEFghi+BV1xyzWVUTsr')).toBe('BV1abcDEFghi BV1xyzWVUTsr');
+	});
+	it('去除首尾空白，空输入返回空串', () => {
+		expect(normalizeProtocolInput('  BV1abcDEFghi \n')).toBe('BV1abcDEFghi');
+		expect(normalizeProtocolInput('')).toBe('');
 	});
 });
 
