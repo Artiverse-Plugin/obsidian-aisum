@@ -204,6 +204,20 @@ export class SummaryRunner {
 		this.queueState.restore(items);
 	}
 
+	/** 恢复上次未完成的批量队列（跨会话续跑）：重跑待处理项；运行中或队列为空时为无操作 */
+	async resumePersistedQueue(): Promise<void> {
+		if (this.running) return;
+		const pending = this.queueState.list.filter((item) => item.status === 'pending');
+		if (pending.length === 0) return;
+		await this.runTask(async (signal) => {
+			this.isBatchRun = true;
+			this.events.onBatchMode?.(true);
+			await runBatchFlow(this.createBatchDeps(), pending.map((item) => item.bvid), signal);
+			// 恢复完成后清空持久化队列，避免下次启动再次恢复
+			this.host.onQueuePersist?.([]);
+		});
+	}
+
 	/** 主入口：视频链接（支持多链接批量）或手动转写 → AI 总结 →（自动）保存 */
 	async run(request: RunRequest): Promise<void> {
 		const configProblem = getConfigError(toChatParams(this.settings()));

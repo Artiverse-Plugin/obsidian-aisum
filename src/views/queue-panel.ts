@@ -17,23 +17,26 @@ export function queueSummaryText(done: number, failed: number, total: number): s
 	return failed > 0 ? `${summary} · ${t('queueFailedCount', { count: failed })}` : summary;
 }
 
-/** 批量队列面板：进度条 + 逐项状态 + 失败项重试入口（单条 / 聚合重试全部失败项） */
+/** 批量队列面板：进度条 + 逐项状态 + 失败项重试入口（单条 / 聚合重试全部失败项 / 恢复待处理项） */
 export class QueuePanelView {
 	private readonly container: HTMLElement;
 	private readonly onRetry: (bvid: string) => void;
 	private readonly onRetryAll: () => void;
 	private readonly onOpenNote: (path: string) => void;
+	private readonly onResume: () => void;
 
 	constructor(
 		container: HTMLElement,
 		onRetry: (bvid: string) => void,
 		onRetryAll: () => void,
 		onOpenNote: (path: string) => void,
+		onResume: () => void,
 	) {
 		this.container = container;
 		this.onRetry = onRetry;
 		this.onRetryAll = onRetryAll;
 		this.onOpenNote = onOpenNote;
+		this.onResume = onResume;
 	}
 
 	render(items: readonly QueueItem[]): void {
@@ -114,6 +117,16 @@ export class QueuePanelView {
 				attr: { type: 'button' },
 			});
 			retryAll.addEventListener('click', () => this.onRetryAll());
+		}
+		// 存在待处理项（跨会话恢复的队列）时提供恢复入口
+		const pendingItems = items.filter((item) => item.status === 'pending');
+		if (pendingItems.length > 0) {
+			const resume = container.createEl('button', {
+				cls: 'aisum-btn aisum-queue-resume',
+				text: t('queueResume', { count: pendingItems.length }),
+				attr: { type: 'button' },
+			});
+			resume.addEventListener('click', () => this.onResume());
 		}
 		container.show();
 	}

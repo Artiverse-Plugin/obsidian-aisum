@@ -1118,6 +1118,10 @@ a.aisum-meta-title:hover {
 	margin-top: 8px;
 }
 
+.aisum-queue-resume {
+	margin-top: 8px;
+}
+
 /* ---------- 15 最近总结面板 ---------- */
 
 .aisum-root .aisum-history {

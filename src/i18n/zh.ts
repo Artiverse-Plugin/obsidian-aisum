@@ -133,6 +133,7 @@ export const zh = {
 	queueRunning: '进行中',
 	queueRetryHint: '点击重试',
 	queueRetryAll: '重试全部失败项（{{count}}）',
+	queueResume: '恢复队列：继续上次未完成的 {{count}} 项',
 
 	// LLM 附加指令
 	extraInstructionsHeader: '附加要求（在上述结构中一并满足）：',

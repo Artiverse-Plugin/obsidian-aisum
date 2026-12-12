@@ -150,6 +150,7 @@ export const en: Messages = {
 	queueRunning: 'Running',
 	queueRetryHint: 'Click to retry',
 	queueRetryAll: 'Retry all failed ({{count}})',
+	queueResume: 'Resume queue: continue the {{count}} unfinished item(s) from last time',
 
 	// LLM extra instructions
 	extraInstructionsHeader: 'Additional requirements (satisfy these as well within the structure above):',

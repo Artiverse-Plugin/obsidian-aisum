@@ -293,6 +293,7 @@ export class SummaryView extends ItemView {
 			(bvid) => void this.runner.retryQueueItem(bvid),
 			() => void this.runner.retryAllFailed(),
 			(path) => void this.openSavedNote(path),
+			() => void this.runner.resumePersistedQueue(),
 		);
 		// 队列状态由编排层持有（批量进度不因页面重建丢失）：把当前条目重绘到新的面板容器
 		this.queuePanel.render(this.runner.queue.list);
