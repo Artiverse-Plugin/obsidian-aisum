@@ -1,8 +1,10 @@
-import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { requestUrl } from 'obsidian';
 import {
 	applyMaxTokens,
 	buildChatBody,
+	chatCompletion,
+	compatAdjustmentForError,
 	extractSseDelta,
 	extractSseUsage,
 	extractUsage,
@@ -12,6 +14,9 @@ import {
 	parseExtraBody,
 	parseModelsResponse,
 	parseRetryAfterHeader,
+	resetCompatCache,
+	resolveCompatMode,
+	resolveCompatState,
 	streamChatCompletion,
 	toChatParams,
 	validateExtraBody,
@@ -35,6 +40,8 @@ afterEach(() => {
 	(window as unknown as { fetch: unknown }).fetch = originalFetch;
 	// reset 而非 clear：清除 mockResolvedValue 实现，避免跨测试泄漏
 	vi.resetAllMocks();
+	// 兼容调整是会话内的记忆：每个测试从干净状态开始
+	resetCompatCache();
 });
 
 function mockRequestUrl(status: number, text: string): void {
@@ -382,5 +389,168 @@ describe('parseModelsResponse / fetchModels', () => {
 		await expect(fetchModels({ ...modelsParams, apiKey: ' ' })).rejects.toThrow('API Key');
 		await expect(fetchModels({ ...modelsParams, baseUrl: '' })).rejects.toThrow('Base URL');
 		expect(requestUrlMock).not.toHaveBeenCalled();
+	});
+});
+
+describe('模型兼容模式', () => {
+	const params: ChatParams = {
+		baseUrl: 'https://api.example.com/v1',
+		apiKey: 'k',
+		model: 'deepseek-reasoner',
+		temperature: 0.3,
+		maxTokens: 4096,
+		timeoutSeconds: 5,
+	};
+	const messages: ChatMessage[] = [{ role: 'user', content: 'hi' }];
+
+	it('resolveCompatMode：合法值原样返回，未知值返回 null', () => {
+		expect(resolveCompatMode('auto')).toBe('auto');
+		expect(resolveCompatMode('standard')).toBe('standard');
+		expect(resolveCompatMode('reasoning')).toBe('reasoning');
+		expect(resolveCompatMode('no-such')).toBeNull();
+	});
+
+	it('auto 按模型名判断；standard / reasoning 手动指定，覆盖模型名判断', () => {
+		// 模型名不在 o 系 / gpt-5 的命名规律内：auto 按常规模型处理
+		expect(resolveCompatState({ ...params, compatMode: 'auto' })).toEqual({
+			omitTemperature: false,
+			maxTokensField: 'max_tokens',
+		});
+		expect(resolveCompatState(params)).toMatchObject({ omitTemperature: false });
+		expect(resolveCompatState({ ...params, compatMode: 'reasoning' })).toEqual({
+			omitTemperature: true,
+			maxTokensField: 'max_completion_tokens',
+		});
+		// 模型名符合推理模型命名，但档案指定为标准：按标准发送
+		expect(resolveCompatState({ ...params, model: 'gpt-5-mini', compatMode: 'standard' })).toEqual({
+			omitTemperature: false,
+			maxTokensField: 'max_tokens',
+		});
+		expect(resolveCompatState({ ...params, model: 'o3-mini' })).toEqual({
+			omitTemperature: true,
+			maxTokensField: 'max_completion_tokens',
+		});
+	});
+
+	it('buildChatBody 按兼容模式构造请求体；toChatParams 带上兼容模式', () => {
+		const reasoning = buildChatBody({ ...params, compatMode: 'reasoning' }, messages);
+		expect(reasoning).not.toHaveProperty('temperature');
+		expect(reasoning).toHaveProperty('max_completion_tokens', 4096);
+		const standard = buildChatBody({ ...params, model: 'gpt-5', compatMode: 'standard' }, messages);
+		expect(standard).toHaveProperty('temperature', 0.3);
+		expect(standard).toHaveProperty('max_tokens', 4096);
+		expect(toChatParams({ ...DEFAULT_SETTINGS, compatMode: 'standard' }).compatMode).toBe('standard');
+	});
+
+	it('compatAdjustmentForError：只调整本次确实发送了的参数', () => {
+		expect(compatAdjustmentForError({ temperature: 0.3, max_tokens: 10 }, "Unsupported value: 'temperature'")).toEqual({
+			omitTemperature: true,
+		});
+		// 没发送 temperature 时，报错里提到它也不调整
+		expect(compatAdjustmentForError({ max_tokens: 10 }, 'temperature is unsupported')).toBeNull();
+		// 发送 max_tokens，服务商要求改用 max_completion_tokens
+		expect(
+			compatAdjustmentForError({ max_tokens: 10 }, "max_tokens is not supported with this model. Use 'max_completion_tokens' instead."),
+		).toEqual({ maxTokensField: 'max_completion_tokens' });
+		// 发送 max_completion_tokens，服务商不认识它
+		expect(
+			compatAdjustmentForError({ max_completion_tokens: 10 }, 'Unrecognized request argument supplied: max_completion_tokens'),
+		).toEqual({ maxTokensField: 'max_tokens' });
+		expect(compatAdjustmentForError({ temperature: 0.3, max_tokens: 10 }, 'messages: field required')).toBeNull();
+	});
+});
+
+describe('chatCompletion 的 400 自动调整', () => {
+	const params: ChatParams = {
+		baseUrl: 'https://api.example.com/v1',
+		apiKey: 'k',
+		// 模型名不在推理模型的命名规律内：首次请求会带上 temperature 与 max_tokens
+		model: 'deepseek-reasoner',
+		temperature: 0.3,
+		maxTokens: 4096,
+		timeoutSeconds: 5,
+	};
+	const messages: ChatMessage[] = [{ role: 'user', content: 'hi' }];
+	/** 预设响应：text 缺省时按 OpenAI 错误结构 { error: { message } } 生成 */
+	type StubResponse = { status: number; message?: string; text?: string };
+	const ok: StubResponse = { status: 200, text: JSON.stringify({ choices: [{ message: { content: '成功' } }] }) };
+	/** 记录每次请求体，并按顺序给出预设响应（预设用完后一律返回成功） */
+	function respondWith(...responses: StubResponse[]): Record<string, unknown>[] {
+		const bodies: Record<string, unknown>[] = [];
+		requestUrlMock.mockImplementation(async (options: { body: string }) => {
+			bodies.push(JSON.parse(options.body) as Record<string, unknown>);
+			const next = responses[bodies.length - 1] ?? ok;
+			return {
+				status: next.status,
+				text: next.text ?? JSON.stringify({ error: { message: next.message ?? '' } }),
+			};
+		});
+		return bodies;
+	}
+
+	beforeEach(() => {
+		// withRetry 的退避等待用计时器：用假计时器快进，避免每个用例真实等待数秒
+		vi.useFakeTimers();
+	});
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	/** 执行调用并快进重试之间的退避等待 */
+	async function run(): Promise<string> {
+		const pending = chatCompletion(params, messages);
+		await vi.advanceTimersByTimeAsync(10_000);
+		return (await pending).content;
+	}
+
+	it('服务商 400 指出 temperature 不受支持：去掉后重试成功，并在会话内记住', async () => {
+		const bodies = respondWith(
+			{ status: 400, message: "Unsupported value: 'temperature' does not support 0.3 with this model." },
+			ok,
+		);
+		expect(await run()).toBe('成功');
+		expect(bodies).toHaveLength(2);
+		expect(bodies[0]).toHaveProperty('temperature', 0.3);
+		expect(bodies[1]).not.toHaveProperty('temperature');
+		// 同一「接口 + 模型」的下一次调用直接不带 temperature，不再先失败一次
+		expect(await run()).toBe('成功');
+		expect(bodies).toHaveLength(3);
+		expect(bodies[2]).not.toHaveProperty('temperature');
+	});
+
+	it('max_tokens 不受支持：改用 max_completion_tokens 后重试', async () => {
+		const bodies = respondWith({
+			status: 400,
+			message: "max_tokens is not supported with this model. Use 'max_completion_tokens' instead.",
+		});
+		await expect(run()).resolves.toBe('成功');
+		expect(bodies[1]).not.toHaveProperty('max_tokens');
+		expect(bodies[1]).toHaveProperty('max_completion_tokens', 4096);
+	});
+
+	it('max_completion_tokens 不被识别：改用 max_tokens 后重试', async () => {
+		// 直接以推理模式发送 max_completion_tokens，服务商不认识该字段
+		const reasoningParams = { ...params, compatMode: 'reasoning' as const };
+		const bodies: Record<string, unknown>[] = [];
+		requestUrlMock.mockImplementation(async (options: { body: string }) => {
+			bodies.push(JSON.parse(options.body) as Record<string, unknown>);
+			return bodies.length === 1
+				? { status: 400, text: JSON.stringify({ error: { message: 'Unrecognized request argument supplied: max_completion_tokens' } }) }
+				: ok;
+		});
+		const pending = chatCompletion(reasoningParams, messages);
+		await vi.advanceTimersByTimeAsync(10_000);
+		expect((await pending).content).toBe('成功');
+		expect(bodies[1]).not.toHaveProperty('max_completion_tokens');
+		expect(bodies[1]).toHaveProperty('max_tokens', 4096);
+	});
+
+	it('与已发送参数无关的 400 不重试，错误原样上抛', async () => {
+		respondWith({ status: 400, message: 'messages: field required' });
+		const pending = chatCompletion(params, messages);
+		const assertion = expect(pending).rejects.toThrow('messages: field required');
+		await vi.advanceTimersByTimeAsync(10_000);
+		await assertion;
+		expect(requestUrlMock).toHaveBeenCalledTimes(1);
 	});
 });

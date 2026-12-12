@@ -3,13 +3,17 @@ import {
 	buildBaseName,
 	buildMarkdown,
 	buildTranscriptMarkdown,
+	extractCustomFrontmatter,
 	extractTranscriptAppendix,
 	isTranscriptCompanion,
 	matchExistingSummaryNames,
+	mergeIntoExistingNote,
 	resolveOutputDir,
 	resolveSummaryTags,
 	saveAnkiCsv,
 	saveSummaryToFile,
+	SUMMARY_END_MARKER,
+	SUMMARY_START_MARKER,
 } from './markdown';
 import type { ExistingSummaryChoice } from './markdown';
 import { createStubApp } from '../test/mocks/app';
@@ -62,10 +66,11 @@ describe('buildMarkdown', () => {
 		expect(md).toContain('#ai-summary');
 		expect(md.match(/#ai-summary/g)).toHaveLength(1);
 	});
-	it('关闭 frontmatter 时直接输出正文', () => {
+	it('关闭 frontmatter 时直接输出正文（正文包在区域标记之间）', () => {
 		const md = buildMarkdown(meta, '正文', { ...settings, writeFrontmatter: false });
-		expect(md.startsWith('# 测试视频')).toBe(true);
-		expect(md).not.toContain('---');
+		expect(md.startsWith(`${SUMMARY_START_MARKER}\n\n# 测试视频`)).toBe(true);
+		expect(md.trimEnd().endsWith(SUMMARY_END_MARKER)).toBe(true);
+		expect(md).not.toContain('\n---\n');
 	});
 	it('限制说明以引用块写入正文', () => {
 		const md = buildMarkdown(meta, '正文', settings, ['字幕较长']);
@@ -385,6 +390,44 @@ describe('saveSummaryToFile', () => {
 			vi.useRealTimers();
 		}
 	});
+
+	it('更新已有笔记：保留标记之外的手写批注与自定义 frontmatter 字段，只替换插件正文', async () => {
+		// 0.3.x 及更早生成的笔记：没有正文区域标记，还带着用户后来加的自定义属性
+		const legacyNote = oldNote()
+			.replace(`${SUMMARY_START_MARKER}\n\n`, '')
+			.replace(`\n\n${SUMMARY_END_MARKER}`, '')
+			.replace('created: "2025-01-01 00:00:00"', 'created: "2025-01-01 00:00:00"\ncssclasses: legacy-card');
+		const app = createStubApp([{ path: notePath, content: legacyNote }]);
+		const overwrite = { ...settings, conflictStrategy: 'overwrite' as const };
+
+		// 首次更新：无法区分手写内容，整篇覆盖；自定义属性保留，笔记从此带上标记
+		await saveSummaryToFile(app.app, overwrite, result('## 一句话摘要\n第二次的正文'), { resolveExistingSummary: neverAsk });
+		const first = app.file(notePath)?.content ?? '';
+		expect(first).toContain('第二次的正文');
+		expect(first).not.toContain('旧正文');
+		expect(first).toContain('cssclasses: legacy-card');
+		expect(first).toContain(SUMMARY_START_MARKER);
+
+		// 用户在标记之外写下批注，并给 frontmatter 加自定义属性
+		const annotated = `${first}\n## 我的想法\n\n这是我的批注\n`.replace(
+			'created: "2025-01-01 00:00:00"',
+			'created: "2025-01-01 00:00:00"\naliases:\n  - "我的别名"',
+		);
+		const file = app.file(notePath);
+		if (!file) throw new Error('测试文件缺失');
+		await app.vault.modify(file, annotated);
+
+		// 再次更新：只替换插件正文，手写批注与自定义属性都在
+		await saveSummaryToFile(app.app, overwrite, result('## 一句话摘要\n第三次的正文'), { resolveExistingSummary: neverAsk });
+		const updated = app.file(notePath)?.content ?? '';
+		expect(updated).toContain('第三次的正文');
+		expect(updated).not.toContain('第二次的正文');
+		expect(updated).toContain('## 我的想法\n\n这是我的批注');
+		expect(updated).toContain('cssclasses: legacy-card');
+		expect(updated).toContain('aliases:\n  - "我的别名"');
+		expect(updated).toContain('created: "2025-01-01 00:00:00"');
+		expect(updated.split(SUMMARY_START_MARKER)).toHaveLength(2);
+	});
 });
 
 describe('isTranscriptCompanion', () => {
@@ -416,6 +459,98 @@ describe('isTranscriptCompanion', () => {
 function legacyCompanionText(): string {
 	return buildTranscriptMarkdown(meta, '[00:00] 字幕正文').replace(/^transcript: true\n/m, '');
 }
+
+describe('extractCustomFrontmatter', () => {
+	it('只保留插件不管理的顶层字段并保持原文；插件字段、空行与注释不保留', () => {
+		const frontmatter = [
+			'title: "视频"',
+			'bvid: "BV1abcDEFghi"',
+			'aliases:',
+			'  - "别名一"',
+			'  - 别名二',
+			'# 一条注释',
+			'cssclasses: note-card',
+			'reviewed: 2026-01-05',
+			'tags:',
+			'  - "ai-summary"',
+			'up: "[[某个人]]"',
+		].join('\n');
+		expect(extractCustomFrontmatter(frontmatter)).toBe(
+			[
+				'aliases:',
+				'  - "别名一"',
+				'  - 别名二',
+				'cssclasses: note-card',
+				'reviewed: 2026-01-05',
+				'up: "[[某个人]]"',
+			].join('\n'),
+		);
+		expect(extractCustomFrontmatter('title: "只有插件字段"')).toBe('');
+	});
+});
+
+describe('mergeIntoExistingNote', () => {
+	const generated = buildMarkdown(meta, '新正文', settings);
+
+	it('旧笔记带正文区域标记：只替换标记之间的正文，标记之外的手写内容与自定义 frontmatter 字段保留', () => {
+		const existing = [
+			'---',
+			'title: "旧标题"',
+			'bvid: "BV1abcDEFghi"',
+			'aliases:',
+			'  - "我的别名"',
+			'created: "2025-01-01 00:00:00"',
+			'tags:',
+			'  - "我的标签"',
+			'---',
+			'',
+			'> [!note]- 我写在正文前面的笔记',
+			'> 这段不是插件生成的',
+			'',
+			SUMMARY_START_MARKER,
+			'',
+			'# 旧正文',
+			'',
+			SUMMARY_END_MARKER,
+			'',
+			'## 我的想法',
+			'这里是我手写的批注',
+		].join('\n');
+		const merged = mergeIntoExistingNote(existing, generated);
+		// 标记之前、之后的手写内容原样保留
+		expect(merged).toContain('> [!note]- 我写在正文前面的笔记\n> 这段不是插件生成的');
+		expect(merged).toContain('## 我的想法\n这里是我手写的批注');
+		// 正文区域换成了新生成的内容
+		expect(merged).not.toContain('# 旧正文');
+		expect(merged).toContain('新正文');
+		// frontmatter：插件字段以新生成的为准，自定义字段原文保留
+		expect(merged).toContain('title: "测试视频"');
+		expect(merged).not.toContain('title: "旧标题"');
+		expect(merged).toContain('aliases:\n  - "我的别名"');
+		// 以换行结尾，且只有一对标记
+		expect(merged.endsWith('\n')).toBe(true);
+		expect(merged.split(SUMMARY_START_MARKER)).toHaveLength(2);
+		expect(merged.split(SUMMARY_END_MARKER)).toHaveLength(2);
+	});
+
+	it('0.3.x 及更早的笔记没有标记：整篇覆盖，但自定义 frontmatter 字段并入，此后笔记带标记', () => {
+		const legacy = ['---', 'title: "旧标题"', 'cssclasses: legacy-card', '---', '', '# 旧正文', '', '## 我手写的批注'].join(
+			'\n',
+		);
+		const merged = mergeIntoExistingNote(legacy, generated);
+		expect(merged).not.toContain('我手写的批注');
+		expect(merged).not.toContain('# 旧正文');
+		expect(merged).toContain(SUMMARY_START_MARKER);
+		// 与直接生成的内容只差并入的自定义字段（接在 frontmatter 末尾）
+		expect(merged).toBe(generated.replace('\n---\n', '\ncssclasses: legacy-card\n---\n'));
+	});
+
+	it('标记缺失或顺序颠倒时按整篇覆盖处理', () => {
+		const reversed = `${SUMMARY_END_MARKER}\n\n# 旧正文\n\n${SUMMARY_START_MARKER}\n\n手写`;
+		expect(mergeIntoExistingNote(reversed, generated)).toBe(generated);
+		expect(mergeIntoExistingNote(`${SUMMARY_START_MARKER}\n\n# 旧正文`, generated)).toBe(generated);
+	});
+});
 
 describe('saveAnkiCsv', () => {
 	const csv = '#separator:Pipe\n#html:false\n正面|背面\n';
@@ -507,7 +642,7 @@ describe('buildBaseName（文件名模板）', () => {
 describe('buildMarkdown 标题与生成说明', () => {
 	it('总结正文已以同名一级标题开头时不重复输出标题', () => {
 		const md = buildMarkdown(meta, '# 测试视频\n\n## 一句话摘要', { ...settings, writeFrontmatter: false });
-		expect(md.startsWith('# 测试视频\n\n## 一句话摘要')).toBe(true);
+		expect(md.startsWith(`${SUMMARY_START_MARKER}\n\n# 测试视频\n\n## 一句话摘要`)).toBe(true);
 		expect(md.match(/# 测试视频/g)).toHaveLength(1);
 	});
 	it('关闭「笔记写入生成说明」后说明不进入笔记，正文不受影响', () => {

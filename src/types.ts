@@ -9,6 +9,13 @@ export type ConflictStrategy = 'timestamp' | 'overwrite' | 'ask';
 /** 原始字幕保存方式：不保存 / 笔记末尾折叠附录 / 输出目录伴生 .md 文件 */
 export type TranscriptSaveMode = 'off' | 'appendix' | 'file';
 
+/**
+ * 模型兼容模式（按 API 档案配置）。
+ * auto 按模型名判断（o 系 / gpt-5 系按推理模型处理）；standard 始终按常规模型发送参数；
+ * reasoning 始终按推理模型处理：省略 temperature，输出上限用 max_completion_tokens。
+ */
+export type ModelCompatMode = 'auto' | 'standard' | 'reasoning';
+
 /** 总结页强调色：跟随 Obsidian 主题强调色，或固定为 iOS 系统色板中与状态色不冲突的色相 */
 export const ACCENT_COLORS = ['auto', 'blue', 'indigo', 'purple', 'teal'] as const;
 export type AccentColor = (typeof ACCENT_COLORS)[number];
@@ -155,6 +162,8 @@ export interface AiSummarySettings {
 	fileNameTemplate: string;
 	/** 当前档案自定义请求参数（JSON 对象文本）的镜像 */
 	extraBody: string;
+	/** 当前档案模型兼容模式的镜像 */
+	compatMode: ModelCompatMode;
 }
 
 /** 一套 API 供应商配置（切换时镜像到顶层同名字段） */
@@ -169,6 +178,8 @@ export interface ProviderProfile {
 	timeoutSeconds: number;
 	/** 追加到每次请求体的服务商专有参数（JSON 对象文本）；v6 及更早档案缺省时由迁移回填为空 */
 	extraBody: string;
+	/** 该档案的模型兼容模式；v7 及更早档案缺省时由迁移回填为 auto */
+	compatMode: ModelCompatMode;
 }
 
 /** 一套提示词模板预设（切换时模板镜像到顶层 promptTemplate） */
@@ -299,4 +310,5 @@ export const DEFAULT_SETTINGS: AiSummarySettings = {
 	autoCopySummary: false,
 	fileNameTemplate: DEFAULT_FILE_NAME_TEMPLATE,
 	extraBody: '',
+	compatMode: 'auto',
 };

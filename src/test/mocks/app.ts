@@ -114,6 +114,12 @@ class StubVault {
 		target.stat = { ...target.stat, mtime: this.next(), size: content.length };
 	}
 
+	async read(file: TFile): Promise<string> {
+		const target = file as StubFile;
+		if (!this.files.has(target.path)) throw new Error(`file not found: ${target.path}`);
+		return target.content;
+	}
+
 	getMarkdownFiles(): TFile[] {
 		return [...this.files.values()].filter((file) => file.extension === 'md');
 	}

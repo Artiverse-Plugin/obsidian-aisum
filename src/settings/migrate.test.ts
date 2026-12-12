@@ -147,4 +147,22 @@ describe('migrateSettings', () => {
 		expect(migrateSettings({ conflictStrategy: 'no-such-mode' }, 7).conflictStrategy).toBe('ask');
 		expect(migrateSettings({}, 7).conflictStrategy).toBe('ask');
 	});
+	it('v7 及更早的设置与档案缺少模型兼容模式时回填为 auto；合法值保留，未知值回退默认', () => {
+		const legacy = migrateSettings(
+			{ providers: [{ name: 'A', baseUrl: 'https://a', apiKey: 'k', model: 'm' }] },
+			7,
+		);
+		expect(legacy.compatMode).toBe('auto');
+		expect(legacy.providers[0]?.compatMode).toBe('auto');
+		const kept = migrateSettings(
+			{
+				compatMode: 'reasoning',
+				providers: [{ name: 'A', baseUrl: 'https://a', apiKey: 'k', model: 'm', compatMode: 'standard' }],
+			},
+			7,
+		);
+		expect(kept.compatMode).toBe('reasoning');
+		expect(kept.providers[0]?.compatMode).toBe('standard');
+		expect(migrateSettings({ compatMode: 'no-such' }, 7).compatMode).toBe('auto');
+	});
 });

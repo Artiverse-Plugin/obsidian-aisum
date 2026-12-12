@@ -25,6 +25,33 @@ const TRANSCRIPT_SUFFIX = '-transcript.md';
 const TRANSCRIPT_MARKER = 'transcript';
 
 /**
+ * 插件生成正文区域的起止标记（HTML 注释，阅读视图不显示）。
+ * 更新已有笔记时只替换标记之间的内容，标记之外的手写内容（批注、心得、链接的笔记）保持原样，
+ * 见 mergeIntoExistingNote。导出供单元测试。
+ */
+export const SUMMARY_START_MARKER = '<!-- aisum:summary-start -->';
+export const SUMMARY_END_MARKER = '<!-- aisum:summary-end -->';
+
+/** 插件管理的 frontmatter 键（buildFrontmatter 生成）；更新时其余顶层键视为用户自定义，原文保留 */
+const MANAGED_FRONTMATTER_KEYS = new Set([
+	'title',
+	'source',
+	'bvid',
+	'author',
+	'publish_date',
+	'pubdate',
+	'duration_seconds',
+	'duration',
+	'cover',
+	'url',
+	'created',
+	'tokens_total',
+	'model',
+	'ai_generated',
+	'tags',
+]);
+
+/**
  * 是否为「伴生字幕文件」。伴生文件与总结笔记带相同的 bvid，但不是总结：
  * 不参与「已有总结」检索（否则「更新最新一份」会写进字幕文件），也不进入历史面板。
  * 新文件带 `transcript: true` 标记；0.3.0 及更早写出的伴生文件没有标记，按文件名后缀识别——
@@ -111,6 +138,39 @@ function filePathFor(dir: string, base: string): string {
 	return dir ? `${normalizedDir}/${base}.md` : `${base}.md`;
 }
 
+/** 序号上限：同一秒内连续保存可能反复碰撞，超过后按「无法生成唯一名」报错，绝不静默覆盖 */
+const PATH_UNIQUE_MAX_SEQ = 100;
+
+/**
+ * 生成不冲突的笔记路径：forceTimestamp（明确「另存为新」）时固定用全新时间戳名，
+ * 否则在目标名已被占用且非覆盖策略时追加时间戳；同一秒内仍冲突时追加序号。
+ * 覆盖策略下 existing 原样返回，由调用方走 modify 分支。
+ * （导出供单元测试）
+ */
+export async function uniqueNotePath(
+	app: App,
+	dir: string,
+	base: string,
+	options: { forceTimestamp?: boolean; overwrite?: boolean } = {},
+): Promise<{ path: string; existing: TAbstractFile | null }> {
+	const overwrite = options.overwrite ?? false;
+	// 明确「另存为新」，或同名冲突且非覆盖策略时：使用全新时间戳名
+	const basePath = filePathFor(dir, base);
+	const baseTaken = app.vault.getAbstractFileByPath(normalizePath(basePath)) !== null;
+	const stamp = options.forceTimestamp || (baseTaken && !overwrite) ? withTimestampSuffix(base, new Date()) : base;
+	let path = filePathFor(dir, stamp);
+	let existing = app.vault.getAbstractFileByPath(normalizePath(path));
+	// 序号后缀仅在「目标名已被占用」时追加；覆盖策略下不追加，直接覆盖 existing
+	for (let seq = 2; existing && !overwrite && seq < PATH_UNIQUE_MAX_SEQ; seq++) {
+		path = filePathFor(dir, `${stamp}-${seq}`);
+		existing = app.vault.getAbstractFileByPath(normalizePath(path));
+	}
+	if (existing && !overwrite) {
+		throw new Error(t('errNoUniqueName'));
+	}
+	return { path, existing };
+}
+
 /** 逐段创建输出目录（Vault API，不使用 Node fs） */
 async function ensureFolder(app: App, dir: string): Promise<void> {
 	if (!dir) return;
@@ -192,6 +252,7 @@ export interface MarkdownBuildOptions {
 /**
  * 组装完整 Markdown 内容；封面可选嵌入，生成说明（字幕分段 / 用量等缺失提示）以引用块写入正文，
  * 原始字幕在「笔记附录」模式下以折叠引用标注附在正文末尾。
+ * frontmatter 之后的全部内容包在正文区域标记之间：更新时只替换这一区域。
  */
 export function buildMarkdown(
 	meta: VideoMeta,
@@ -206,22 +267,24 @@ export function buildMarkdown(
 	if (settings.writeFrontmatter) {
 		parts.push(buildFrontmatter(meta, settings, tags, options.preserve, options.usage));
 	}
+	const body: string[] = [];
 	const cover = meta.cover.trim();
 	if (settings.embedCover && cover) {
-		parts.push(`![${t('coverAlt')}](${cover})`);
+		body.push(`![${t('coverAlt')}](${cover})`);
 	}
-	parts.push(composeSummaryMarkdown(meta.title, summary));
+	body.push(composeSummaryMarkdown(meta.title, summary));
 	// 「笔记写入生成说明」关闭时，分段 / 用量等说明仅在总结页展示，不进入笔记
 	if (settings.writeGenerationNotes) {
 		for (const note of notes) {
-			parts.push(`> ${t('notePrefix')}${note}`);
+			body.push(`> ${t('notePrefix')}${note}`);
 		}
 	}
 	if (options.transcript?.trim() && settings.transcriptSaveMode === 'appendix') {
-		parts.push(buildTranscriptAppendix(options.transcript));
+		body.push(buildTranscriptAppendix(options.transcript));
 	}
-	parts.push(`## ${t('tagsHeading')}`);
-	parts.push(tags.map((tag) => `#${tag}`).join(' '));
+	body.push(`## ${t('tagsHeading')}`);
+	body.push(tags.map((tag) => `#${tag}`).join(' '));
+	parts.push([SUMMARY_START_MARKER, ...body, SUMMARY_END_MARKER].join('\n\n'));
 	return `${parts.join('\n\n')}\n`;
 }
 
@@ -284,6 +347,73 @@ export function extractTranscriptAppendix(content: string): string | null {
 	return collected.length > 0 ? collected.join('\n') : null;
 }
 
+/**
+ * 拆出 frontmatter（不含首尾的 --- 分隔行）与正文；没有 frontmatter 时 frontmatter 为 null。
+ * 正文从结束分隔行之后开始（跳过紧跟的一个空行），与 buildMarkdown 的输出格式可往返。
+ */
+function splitFrontmatter(content: string): { frontmatter: string | null; body: string } {
+	if (!content.startsWith('---\n')) return { frontmatter: null, body: content };
+	const end = content.indexOf('\n---', 4);
+	const after = end < 0 ? '' : content.slice(end + 4);
+	// 结束分隔行之后只能是换行或文件结尾（避免把正文里的「---」横线误当作结束）
+	if (end < 0 || (after !== '' && !after.startsWith('\n'))) return { frontmatter: null, body: content };
+	const rest = after.slice(1);
+	return { frontmatter: content.slice(4, end), body: rest.startsWith('\n') ? rest.slice(1) : rest };
+}
+
+/**
+ * 从旧笔记的 frontmatter 文本中挑出插件不管理的顶层字段并原样返回：
+ * 保留用户书写的 YAML 写法与类型（列表、嵌套对象、不加引号的日期等），不经反序列化再改写。
+ * 顶层字段以「行首无缩进的 `键:`」开始，其后的缩进行（列表项、嵌套内容）归属于它；
+ * 空行与注释行不保留（导出供单元测试）。
+ */
+export function extractCustomFrontmatter(frontmatter: string): string {
+	const kept: string[] = [];
+	let keeping = false;
+	for (const line of frontmatter.split('\n')) {
+		if (/^[^\s#][^:]*:(\s|$)/.test(line)) {
+			const key = line.slice(0, line.indexOf(':')).trim();
+			keeping = !MANAGED_FRONTMATTER_KEYS.has(key);
+		} else if (line.trim() === '' || /^\s*#/.test(line)) {
+			continue;
+		}
+		if (keeping) kept.push(line);
+	}
+	return kept.join('\n');
+}
+
+/**
+ * 把新生成的笔记内容合并进已有笔记（「更新最新一份」）：
+ * - frontmatter：以新生成的为准，并入旧笔记里插件不管理的自定义字段（原文保留）
+ * - 正文：旧笔记带正文区域标记时，只替换标记之间的内容，标记之外的手写内容原样保留；
+ *   0.3.x 及更早生成的笔记没有标记，无法区分手写内容，整篇以新内容覆盖（此后即带标记，再更新就受保护）
+ * 导出供单元测试。
+ */
+export function mergeIntoExistingNote(existing: string, generated: string): string {
+	const previous = splitFrontmatter(existing);
+	const fresh = splitFrontmatter(generated);
+	const customFields = previous.frontmatter ? extractCustomFrontmatter(previous.frontmatter) : '';
+	const frontmatter = fresh.frontmatter
+		? [fresh.frontmatter, customFields].filter(Boolean).join('\n')
+		: customFields;
+
+	const start = previous.body.indexOf(SUMMARY_START_MARKER);
+	const end = previous.body.indexOf(SUMMARY_END_MARKER);
+	// 旧笔记没有完整的一对标记：整篇覆盖（自定义 frontmatter 字段仍然并入）
+	if (start < 0 || end < start) {
+		return frontmatter ? `---\n${frontmatter}\n---\n\n${fresh.body}` : fresh.body;
+	}
+	const sections: string[] = [];
+	if (frontmatter) sections.push(`---\n${frontmatter}\n---`);
+	// 标记之前、之后的手写内容原样保留
+	const before = previous.body.slice(0, start).trim();
+	const after = previous.body.slice(end + SUMMARY_END_MARKER.length).trim();
+	if (before) sections.push(before);
+	sections.push(fresh.body.trim());
+	if (after) sections.push(after);
+	return `${sections.join('\n\n')}\n`;
+}
+
 /** 同视频总结文件的时间戳变体后缀（不含 base 后的连字符）：YYYYMMDD-HHmmss(-序号) */
 const SUMMARY_SUFFIX_PATTERN = /^([0-9]{8}-[0-9]{6}(-\d+)?)$/;
 
@@ -341,6 +471,7 @@ async function findExistingSummaries(app: App, meta: VideoMeta, dir: string, bas
  * - 目录不存在时逐级创建
  * - 检测到同视频已有总结时按冲突策略处理：覆盖 = 直接更新最新一份；询问 = 交由 resolveExistingSummary 决定；
  *   追加时间戳 = 不询问，直接另存为新文件
+ * - 更新已有笔记时只替换插件生成的正文区域，保留标记之外的手写内容与自定义 frontmatter 字段（见 mergeIntoExistingNote）
  * - 新建路径的同名冲突：覆盖 / 追加时间戳（时间戳仍冲突时追加序号，绝不静默覆盖）
  * - 返回 null 表示用户选择取消
  */
@@ -373,13 +504,15 @@ export async function saveSummaryToFile(
 		}
 		if (choice === 'cancel') return null;
 		if (choice === 'update') {
-			const content = buildMarkdown(
+			const generated = buildMarkdown(
 				result.meta,
 				result.summary,
 				settings,
 				result.notes,
 				{ preserve: buildPreserve(app, newest), transcript, usage: result.usage },
 			);
+			// 只替换插件生成的正文区域、并入自定义 frontmatter 字段：标记之外的手写内容保持原样
+			const content = mergeIntoExistingNote(await app.vault.read(newest), generated);
 			await app.vault.modify(newest, content);
 			return { path: normalizePath(newest.path), action: 'overwritten' };
 		}
@@ -390,33 +523,12 @@ export async function saveSummaryToFile(
 	let existing: TAbstractFile | null;
 	if (pickedNew) {
 		// 明确选择“另存为新文件”：无论策略如何都用全新时间戳名，避免覆盖
-		const stamp = withTimestampSuffix(base, new Date());
-		path = filePathFor(dir, stamp);
-		existing = app.vault.getAbstractFileByPath(normalizePath(path));
-		for (let seq = 2; existing && seq < 100; seq++) {
-			path = filePathFor(dir, `${stamp}-${seq}`);
-			existing = app.vault.getAbstractFileByPath(normalizePath(path));
-		}
-		if (existing) {
-			throw new Error(t('errNoUniqueName'));
-		}
+		({ path, existing } = await uniqueNotePath(app, dir, base, { forceTimestamp: true }));
 	} else {
 		path = filePathFor(dir, base);
-		existing = app.vault.getAbstractFileByPath(normalizePath(path));
-		if (existing && settings.conflictStrategy !== 'overwrite') {
-			// 同名冲突（非覆盖策略）：追加时间戳生成新名
-			const stamp = withTimestampSuffix(base, new Date());
-			path = filePathFor(dir, stamp);
-			existing = app.vault.getAbstractFileByPath(normalizePath(path));
-			// 同一秒内连续保存可能再次碰撞：追加序号，确保不覆盖已有笔记
-			for (let seq = 2; existing && seq < 100; seq++) {
-				path = filePathFor(dir, `${stamp}-${seq}`);
-				existing = app.vault.getAbstractFileByPath(normalizePath(path));
-			}
-			if (existing) {
-				throw new Error(t('errNoUniqueName'));
-			}
-		}
+		({ path, existing } = await uniqueNotePath(app, dir, base, {
+			overwrite: settings.conflictStrategy === 'overwrite',
+		}));
 		// 覆盖策略且同名文件存在：existing 保留，走下方 modify 分支
 	}
 

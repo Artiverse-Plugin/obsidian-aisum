@@ -2,6 +2,66 @@ import { parseBatchInputs, resolveBvid } from './bilibili';
 import { CancelledError, throwIfCancelled } from '../utils/net';
 import { describeError } from '../utils/text';
 
+export type QueueItemStatus = 'pending' | 'running' | 'done' | 'failed';
+
+export interface QueueItem {
+	bvid: string;
+	/** 元数据获取后补充的视频标题 */
+	title?: string;
+	status: QueueItemStatus;
+	/** 失败原因（仅 failed） */
+	message?: string;
+	/** 保存成功后的笔记路径（done 项可点击打开） */
+	notePath?: string;
+}
+
+/**
+ * 批量队列状态机：条目列表与状态流转。不依赖 DOM——条目变化时回调 onChange，
+ * 由队列面板据此重绘（导出供编排层与单元测试使用）。
+ */
+export class BatchQueueState {
+	private items: QueueItem[] = [];
+
+	constructor(private readonly onChange: (items: readonly QueueItem[]) => void) {}
+
+	get list(): readonly QueueItem[] {
+		return this.items;
+	}
+
+	/** 以候选列表初始化队列（批量解析完成后调用） */
+	start(bvids: string[]): void {
+		this.items = bvids.map((bvid) => ({ bvid, status: 'pending' as const }));
+		this.render();
+	}
+
+	find(bvid: string): QueueItem | undefined {
+		return this.items.find((item) => item.bvid === bvid);
+	}
+
+	/** 更新条目并通知变化 */
+	set(bvid: string, patch: Partial<Omit<QueueItem, 'bvid'>>): void {
+		const item = this.find(bvid);
+		if (!item) return;
+		Object.assign(item, patch);
+		this.render();
+	}
+
+	/** 当前全部失败项的 BV 号 */
+	failedBvids(): string[] {
+		return this.items.filter((item) => item.status === 'failed').map((item) => item.bvid);
+	}
+
+	/** 清空队列（新任务开始时调用） */
+	reset(): void {
+		this.items = [];
+		this.render();
+	}
+
+	private render(): void {
+		this.onChange(this.items);
+	}
+}
+
 /** 批量队列执行结果 */
 export interface BatchQueueResult {
 	ok: number;

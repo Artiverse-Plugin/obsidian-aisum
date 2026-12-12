@@ -38,6 +38,8 @@ export const zh = {
 	statusCancelled: '已取消',
 	statusFailed: '失败',
 	statusSegmentTemplate: '（分段 {{current}}/{{total}}）',
+	statusMergeTemplate: '（要点压缩 {{current}}/{{total}}）',
+	statusFinalizing: '（汇总生成中）',
 	statusDoneFull: '总结完成',
 	statusSavedTemplate: '总结完成，已保存到 {{path}}',
 	statusCancelledSave: '总结完成（已取消保存）',
@@ -77,6 +79,10 @@ export const zh = {
 	usageNote: '本次生成消耗 tokens：输入 {{prompt}} / 输出 {{completion}}，合计 {{total}}',
 	chunkFailedNote:
 		'有 {{count}} 段字幕提炼失败（重试后仍未成功），已跳过；总结可能缺少对应部分的内容。',
+	mergeNote:
+		'字幕很长（共 {{count}} 段）：分段要点合并后仍超出单次请求上限，又经过 {{levels}} 级压缩后才汇总，细节损失会更明显。',
+	mergeOverflowNote:
+		'内容极长：要点经过多级压缩后仍超出分段上限，最终总结可能不完整；可在设置中调大「分段字符上限」。',
 	errPageNoSubtitle: '该分P没有可用字幕（可能尚未生成 CC/AI 字幕）',
 
 	// 批量总结
@@ -162,7 +168,8 @@ export const zh = {
 	// 弹窗（已有总结询问）
 	existingTitle: '发现已有总结',
 	existingPromptTemplate: '该视频已有 {{count}} 份总结，最新一份：',
-	existingOverwriteWarning: '更新将覆盖笔记正文（手写批注会被移除）；原 created 时间与旧标签会保留',
+	existingOverwriteWarning:
+		'更新只替换插件生成的正文，标记之外的手写内容与自定义属性会保留；0.3.x 及更早生成的笔记没有标记，更新时整篇覆盖。原 created 时间与旧标签始终保留',
 	btnUpdateLatest: '更新最新一份',
 	btnNewFile: '另存为新文件',
 
@@ -226,10 +233,16 @@ export const zh = {
 	llmSystemSummary:
 		'你是专业的视频内容总结助手。只基于提供的资料进行总结，不要编造信息；资料不足时明确标注“（字幕中未提及）”。',
 	llmSystemDistill: '你是视频字幕要点提取助手。只基于提供的字幕内容提炼要点，不要编造信息，不要添加主观评价。',
+	llmSystemCondense:
+		'你是视频字幕要点的压缩助手。把给出的要点合并压缩：合并重复内容、去掉次要细节，保留关键数据、名词、结论与 [mm:ss] 时间标注；不要编造信息，不要添加主观评价。',
 	llmDistillUserTemplate:
 		'以下是视频《{{title}}》字幕的第 {{index}}/{{total}} 部分。请用{{language}}提炼该部分要点：每条一行，以“- ”开头，保留关键数据、名词与结论。\n\n{{chunk}}',
+	llmDistillRangeHint:
+		'这一部分对应视频中的 {{from}} 到 {{to}}。请为每条要点标注它在视频中出现的时间，格式为 [mm:ss]，直接取用字幕行里的时间戳，不要推测。',
+	llmCondenseUserTemplate:
+		'以下是视频《{{title}}》字幕要点的第 {{index}}/{{total}} 部分（它们已经是提炼后的要点，带有 [mm:ss] 时间标注）。请用{{language}}把它们压缩为更少的要点：每条一行，以“- ”开头，保留各要点原有的时间标注。\n\n{{chunk}}',
 	llmChunkedPrefix:
-		'【字幕较长，以下是对其按顺序分段提炼后的要点汇总，请基于这些要点生成最终总结】',
+		'【字幕较长，以下是按时间顺序分段提炼后的要点汇总；其中 [mm:ss] 是该要点在视频中的出现时间，「章节要点」可直接采用这些时间标注，不要编造其他时间戳。请基于这些要点生成最终总结】',
 	llmTestUser: '请只回复两个字：成功',
 
 	// 设置页
@@ -245,6 +258,12 @@ export const zh = {
 	settingsApiKeyPlaceholder: '在此粘贴 API 密钥',
 	settingsModel: '模型',
 	settingsModelDesc: '模型名称，需与服务商提供的模型 ID 一致',
+	settingsCompatMode: '模型兼容模式',
+	settingsCompatModeDesc:
+		'部分模型拒绝 temperature，或要求用 max_completion_tokens 表示输出上限。自动：按模型名判断（o 系 / gpt-5 系按推理模型处理），服务商返回 400 指出参数不受支持时自动调整并重试；也可手动指定；随当前档案保存',
+	compatAuto: '自动（按模型名判断）',
+	compatStandard: '标准（发送 temperature 与 max_tokens）',
+	compatReasoning: '推理模型（省略 temperature，用 max_completion_tokens）',
 	settingsFetchModels: '获取模型列表',
 	settingsModelChoicesDesc: '从服务商获取到 {{count}} 个模型；右侧按钮切回手动输入',
 	btnManualModel: '切换为手动输入模型 ID',

@@ -1,18 +1,6 @@
 import { setIcon } from 'obsidian';
 import { t } from '../i18n';
-
-export type QueueItemStatus = 'pending' | 'running' | 'done' | 'failed';
-
-export interface QueueItem {
-	bvid: string;
-	/** 元数据获取后补充的视频标题 */
-	title?: string;
-	status: QueueItemStatus;
-	/** 失败原因（仅 failed） */
-	message?: string;
-	/** 保存成功后的笔记路径（done 项可点击打开） */
-	notePath?: string;
-}
+import type { QueueItem } from '../services/queue';
 
 /** 队列概览文案：「x/总数 已完成」，存在失败项时追加「失败 n」（导出供单元测试） */
 export function queueSummaryText(done: number, failed: number, total: number): string {
@@ -108,58 +96,5 @@ export class QueuePanelView {
 			retryAll.addEventListener('click', () => this.onRetryAll());
 		}
 		container.show();
-	}
-}
-
-/**
- * 批量队列状态机：条目列表与状态流转，渲染委托给 QueuePanelView。
- * 从 SummaryView 抽出，使批量状态管理独立于页面编排（导出供视图使用）。
- */
-export class BatchQueueState {
-	private items: QueueItem[] = [];
-
-	constructor(private panel: QueuePanelView) {}
-
-	/** 页面重建 DOM 后重新绑定面板（保留队列条目，语言切换时批量进度不丢失） */
-	bind(panel: QueuePanelView): void {
-		this.panel = panel;
-		this.render();
-	}
-
-	get list(): readonly QueueItem[] {
-		return this.items;
-	}
-
-	/** 以候选列表初始化队列（批量解析完成后调用） */
-	start(bvids: string[]): void {
-		this.items = bvids.map((bvid) => ({ bvid, status: 'pending' as const }));
-		this.render();
-	}
-
-	find(bvid: string): QueueItem | undefined {
-		return this.items.find((item) => item.bvid === bvid);
-	}
-
-	/** 更新条目并刷新面板 */
-	set(bvid: string, patch: Partial<Omit<QueueItem, 'bvid'>>): void {
-		const item = this.find(bvid);
-		if (!item) return;
-		Object.assign(item, patch);
-		this.render();
-	}
-
-	/** 当前全部失败项的 BV 号 */
-	failedBvids(): string[] {
-		return this.items.filter((item) => item.status === 'failed').map((item) => item.bvid);
-	}
-
-	/** 清空队列（新任务开始时调用） */
-	reset(): void {
-		this.items = [];
-		this.render();
-	}
-
-	private render(): void {
-		this.panel.render(this.items);
 	}
 }

@@ -1,6 +1,6 @@
 import { requestUrl } from 'obsidian';
 import { t } from '../i18n';
-import type { AiSummarySettings, TokenUsage } from '../types';
+import type { AiSummarySettings, ModelCompatMode, TokenUsage } from '../types';
 import { CancelledError, throwIfCancelled, withCancellation, withRetry, withTimeout } from '../utils/net';
 import { asArray, asNumber, asRecord, asString, pick, safeParseJson } from '../utils/json';
 import { describeError, truncate } from '../utils/text';
@@ -20,6 +20,8 @@ export interface ChatParams {
 	timeoutSeconds: number;
 	/** 追加到请求体的服务商专有参数（解析时已剔除保留字段）；未配置时为空对象 */
 	extraBody?: Record<string, unknown>;
+	/** 模型兼容模式（见 ModelCompatMode）；未提供时按 auto 处理 */
+	compatMode?: ModelCompatMode;
 }
 
 /** 一次调用的用量统计：类型定义自 types 导入（数据形状归 types.ts 所有），此处原样再导出保持既有引用路径 */
@@ -32,7 +34,7 @@ export interface LlmResult {
 }
 
 export class LlmError extends Error {
-	/** 是否值得自动重试（网络抖动、限流、服务端临时故障）；认证与参数错误不重试 */
+	/** 是否值得自动重试（网络抖动、限流、服务端临时故障，以及已据报错调整了参数的 400）；认证与其余参数错误不重试 */
 	readonly retryable: boolean;
 	/** 是否为传输层网络错误（CORS、断网、超时）；区别于 HTTP 状态错误，用于流式回退判断 */
 	readonly network: boolean;
@@ -97,7 +99,15 @@ export function toChatParams(settings: AiSummarySettings): ChatParams {
 		maxTokens: settings.maxTokens,
 		timeoutSeconds: settings.timeoutSeconds,
 		extraBody: parseExtraBody(settings.extraBody),
+		compatMode: settings.compatMode,
 	};
+}
+
+const COMPAT_MODES: readonly ModelCompatMode[] = ['auto', 'standard', 'reasoning'];
+
+/** 解析设置中的模型兼容模式；未知值返回 null（导出供设置页与单元测试） */
+export function resolveCompatMode(raw: string): ModelCompatMode | null {
+	return (COMPAT_MODES as readonly string[]).includes(raw) ? (raw as ModelCompatMode) : null;
 }
 
 /** 新版 OpenAI 推理模型（o 系列 / gpt-5 系）：不支持自定义 temperature，max_tokens 需用 max_completion_tokens（导出供单元测试） */
@@ -105,20 +115,96 @@ export function isReasoningModel(model: string): boolean {
 	return /^(o[1-9]\b|o[1-9]-|gpt-5)/i.test(model.trim());
 }
 
-/** 推理模型（o 系/gpt-5）要求 max_completion_tokens；其余沿用 max_tokens 以兼容大多数服务商 */
-export function applyMaxTokens(body: Record<string, unknown>, maxTokens: number, model: string): void {
+/**
+ * 会话内记住的兼容调整，按「接口地址 + 模型」区分：服务商以 400 指出某参数不受支持后，
+ * 同一组合的后续请求直接按调整后的参数发送，不必每次调用都先失败一次。
+ */
+interface LearnedCompat {
+	omitTemperature?: boolean;
+	maxTokensField?: 'max_tokens' | 'max_completion_tokens';
+}
+
+const learnedCompat = new Map<string, LearnedCompat>();
+
+function compatCacheKey(params: ChatParams): string {
+	return `${normalizeBaseUrl(params.baseUrl)}|${params.model.trim().toLowerCase()}`;
+}
+
+/** 清空会话内的兼容调整记录（导出供单元测试） */
+export function resetCompatCache(): void {
+	learnedCompat.clear();
+}
+
+/** 一次请求实际采用的兼容处理 */
+export interface CompatState {
+	/** 省略 temperature（推理模型拒绝自定义采样温度，由服务端按固定采样执行） */
+	omitTemperature: boolean;
+	/** 输出上限使用的字段 */
+	maxTokensField: 'max_tokens' | 'max_completion_tokens';
+}
+
+/**
+ * 解析一次请求的兼容处理：按档案的兼容模式（auto 按模型名判断）得到基准，
+ * 再叠加会话内从服务商 400 报错学到的调整（导出供单元测试）。
+ */
+export function resolveCompatState(params: ChatParams): CompatState {
+	const byName = params.compatMode === undefined || params.compatMode === 'auto';
+	const reasoning = params.compatMode === 'reasoning' || (byName && isReasoningModel(params.model));
+	const state: CompatState = {
+		omitTemperature: reasoning,
+		maxTokensField: reasoning ? 'max_completion_tokens' : 'max_tokens',
+	};
+	const learned = learnedCompat.get(compatCacheKey(params));
+	if (learned?.omitTemperature) state.omitTemperature = true;
+	if (learned?.maxTokensField) state.maxTokensField = learned.maxTokensField;
+	return state;
+}
+
+/**
+ * 根据服务商 400 报错推断需要调整的请求参数：只调整本次确实发送了的参数，
+ * 无需调整或无法识别时返回 null（导出供单元测试）。
+ */
+export function compatAdjustmentForError(
+	body: Record<string, unknown>,
+	serverMessage: string,
+): Partial<LearnedCompat> | null {
+	const lower = serverMessage.toLowerCase();
+	if ('temperature' in body && lower.includes('temperature')) return { omitTemperature: true };
+	// 每条规则都以「本次确实发送了该参数」为前提：改用另一字段的报错里两个名字往往同时出现
+	if ('max_completion_tokens' in body && lower.includes('max_completion_tokens')) {
+		return { maxTokensField: 'max_tokens' };
+	}
+	if ('max_tokens' in body && lower.includes('max_tokens')) {
+		return { maxTokensField: 'max_completion_tokens' };
+	}
+	return null;
+}
+
+/** 记录服务商 400 报错对应的兼容调整；报错与已发送的参数无关时返回 false */
+function learnCompat(params: ChatParams, body: Record<string, unknown>, serverMessage: string): boolean {
+	const adjustment = compatAdjustmentForError(body, serverMessage);
+	if (!adjustment) return false;
+	const key = compatCacheKey(params);
+	learnedCompat.set(key, { ...learnedCompat.get(key), ...adjustment });
+	return true;
+}
+
+/** 写入输出上限；推理模型要求 max_completion_tokens，其余沿用 max_tokens 以兼容大多数服务商 */
+export function applyMaxTokens(
+	body: Record<string, unknown>,
+	maxTokens: number,
+	model: string,
+	field: 'max_tokens' | 'max_completion_tokens' = isReasoningModel(model) ? 'max_completion_tokens' : 'max_tokens',
+): void {
 	const normalized = Math.floor(maxTokens);
 	if (normalized <= 0) return;
-	if (isReasoningModel(model)) {
-		body.max_completion_tokens = normalized;
-	} else {
-		body.max_tokens = normalized;
-	}
+	body[field] = normalized;
 }
 
 /**
  * 构造 /chat/completions 请求体：
- * - 推理模型（o 系/gpt-5）拒绝自定义 temperature 参数（请求 400），省略后由服务端按固定采样执行
+ * - 兼容处理见 resolveCompatState：推理模型（o 系/gpt-5，或档案指定）拒绝自定义 temperature（请求 400），
+ *   省略后由服务端按固定采样执行，输出上限改用 max_completion_tokens
  * - maxTokens ≤0 时省略上限参数
  * - stream 时附带 stream_options 以获取用量（服务商明确拒绝该参数时由调用方去除后重试）
  * - 末尾合并自定义请求参数（解析时已剔除保留字段，不会覆盖以上内容）
@@ -133,10 +219,11 @@ export function buildChatBody(
 		model: params.model.trim(),
 		messages,
 	};
-	if (!isReasoningModel(params.model)) {
+	const compat = resolveCompatState(params);
+	if (!compat.omitTemperature) {
 		body.temperature = Math.min(2, Math.max(0, params.temperature));
 	}
-	applyMaxTokens(body, params.maxTokens, params.model);
+	applyMaxTokens(body, params.maxTokens, params.model, compat.maxTokensField);
 	if (options.stream) {
 		body.stream = true;
 		if (options.includeStreamOptions) body.stream_options = { include_usage: true };
@@ -235,14 +322,32 @@ function getHeader(headers: Record<string, string> | undefined, name: string): s
 	return undefined;
 }
 
+/**
+ * 解析整体 JSON 响应并提取回复文本与用量（整体调用与流式回退路径共用）：
+ * 响应体不可解析或内容为空时抛错；内容为空时优先展示服务商消息，便于定位原因。
+ */
+function parseCompletionResponse(text: string, status: number): LlmResult {
+	const json = safeParseJson(text);
+	if (json === null) {
+		throw new LlmError(t('errLlmUnparseable', { status, body: truncate(text, 200) }));
+	}
+	const content = extractContent(json);
+	if (!content) {
+		const serverMessage = extractServerError(json, '');
+		throw new LlmError(
+			serverMessage ? t('errEmptyContentServer', { message: serverMessage }) : t('errEmptyContent'),
+		);
+	}
+	return { content, usage: extractUsage(json) };
+}
+
 /** 发送请求并返回原始响应；网络层失败标记为可重试的传输层错误，用户取消原样上抛 */
 async function sendRequest(
 	params: ChatParams,
-	messages: ChatMessage[],
+	body: Record<string, unknown>,
 	signal?: AbortSignal,
 ): Promise<{ status: number; text: string; headers: Record<string, string> }> {
 	const url = `${normalizeBaseUrl(params.baseUrl)}/chat/completions`;
-	const body = buildChatBody(params, messages);
 
 	try {
 		throwIfCancelled(signal);
@@ -267,7 +372,10 @@ async function sendRequest(
 	}
 }
 
-/** 调用 OpenAI 兼容 /chat/completions，返回回复文本与 usage 用量；瞬态失败自动退避重试 */
+/**
+ * 调用 OpenAI 兼容 /chat/completions，返回回复文本与 usage 用量；瞬态失败自动退避重试。
+ * 服务商以 400 指出 temperature / 输出上限字段不受支持时，调整参数后重试（见 learnCompat）。
+ */
 export async function chatCompletion(
 	params: ChatParams,
 	messages: ChatMessage[],
@@ -276,7 +384,9 @@ export async function chatCompletion(
 	assertConfigured(params);
 	const { status, text: rawText } = await withRetry(
 		async () => {
-			const response = await sendRequest(params, messages, signal);
+			// 每次尝试重新构造请求体：上一次尝试可能已根据 400 报错记下兼容调整
+			const body = buildChatBody(params, messages);
+			const response = await sendRequest(params, body, signal);
 			if (response.status < 200 || response.status >= 300) {
 				const json = safeParseJson(response.text);
 				const serverMessage = json === null ? '' : extractServerError(json, '');
@@ -285,36 +395,25 @@ export async function chatCompletion(
 					response.status === 429
 						? parseRetryAfterHeader(getHeader(response.headers, 'Retry-After'))
 						: undefined;
+				const compatAdjusted = response.status === 400 && learnCompat(params, body, serverMessage);
 				throw new LlmError(
 					mapHttpStatus(response.status, serverMessage),
-					response.status === 429 || response.status >= 500,
+					response.status === 429 || response.status >= 500 || compatAdjusted,
 					false,
 					retryAfterMs,
 				);
 			}
 			return response;
 		},
-			{
-				maxAttempts: LLM_MAX_ATTEMPTS,
-				baseDelayMs: LLM_RETRY_BASE_DELAY_MS,
-				shouldRetry: (error) => error instanceof LlmError && error.retryable,
-				signal,
-			},
-		);
+		{
+			maxAttempts: LLM_MAX_ATTEMPTS,
+			baseDelayMs: LLM_RETRY_BASE_DELAY_MS,
+			shouldRetry: (error) => error instanceof LlmError && error.retryable,
+			signal,
+		},
+	);
 
-		const json = safeParseJson(rawText);
-	if (json === null) {
-		throw new LlmError(t('errLlmUnparseable', { status, body: truncate(rawText, 200) }));
-	}
-
-	const content = extractContent(json);
-	if (!content) {
-		const serverMessage = extractServerError(json, '');
-		throw new LlmError(
-			serverMessage ? t('errEmptyContentServer', { message: serverMessage }) : t('errEmptyContent'),
-		);
-	}
-	return { content, usage: extractUsage(json) };
+	return parseCompletionResponse(rawText, status);
 }
 
 interface SseEventParts {
@@ -407,11 +506,16 @@ export async function streamChatCompletion(
 					// 部分服务商不认识 stream_options：去掉该参数后重试
 					const unsupportedStreamOptions = response.status === 400 && serverMessage.includes('stream_options');
 					if (unsupportedStreamOptions) allowStreamOptions = false;
+					// 服务商以 400 指出 temperature / 输出上限字段不受支持：记下兼容调整后重试（下次尝试重新构造请求体）
+					const compatAdjusted = response.status === 400 && learnCompat(params, body, serverMessage);
 					const retryAfterMs =
 						response.status === 429 ? parseRetryAfterHeader(response.headers.get('Retry-After')) : undefined;
 					throw new LlmError(
 						mapHttpStatus(response.status, serverMessage),
-						unsupportedStreamOptions || response.status === 429 || response.status >= 500,
+						unsupportedStreamOptions ||
+							compatAdjusted ||
+							response.status === 429 ||
+							response.status >= 500,
 						false,
 						retryAfterMs,
 					);
@@ -420,21 +524,10 @@ export async function streamChatCompletion(
 				const contentType = response.headers.get('content-type') ?? '';
 				if (!contentType.includes('text/event-stream')) {
 					// 服务商未启用流式：回退为整体 JSON 解析
-					const rawText = await response.text();
-					const json = safeParseJson(rawText);
-					if (json === null) {
-						throw new LlmError(t('errLlmUnparseable', { status: response.status, body: truncate(rawText, 200) }));
-					}
-					const content = extractContent(json);
-					if (!content) {
-						const serverMessage = extractServerError(json, '');
-						throw new LlmError(
-							serverMessage ? t('errEmptyContentServer', { message: serverMessage }) : t('errEmptyContent'),
-						);
-					}
+					const result = parseCompletionResponse(await response.text(), response.status);
 					received = true;
-					onDelta(content);
-					return { content, usage: extractUsage(json) };
+					onDelta(result.content);
+					return result;
 				}
 
 				const reader = response.body?.getReader();

@@ -3,7 +3,7 @@ import { t } from '../i18n';
 import type { Messages } from '../i18n/zh';
 import { DANMAKU_SAMPLE_MAX, DANMAKU_SAMPLE_MIN } from '../services/danmaku';
 import { DISTILL_CONCURRENCY_MAX } from '../services/llm';
-import { validateExtraBody } from '../services/openai-client';
+import { resolveCompatMode, validateExtraBody } from '../services/openai-client';
 import { ACCENT_COLORS, DEFAULT_FILE_NAME_TEMPLATE } from '../types';
 import type { AccentColor } from '../types';
 import { dropdownRow, numberRow, toggleRow } from './builders';
@@ -128,6 +128,27 @@ export function buildFileNameTemplate(setting: Setting, tab: AiSummarySettingTab
 			tab.plugin.settings.fileNameTemplate = value.trim();
 			await tab.plugin.saveSettings();
 		},
+	});
+}
+
+/** 模型兼容模式：随当前档案保存；非法下拉值不落盘 */
+export function buildCompatMode(setting: Setting, tab: AiSummarySettingTab): void {
+	setting.setName(t('settingsCompatMode')).setDesc(t('settingsCompatModeDesc'));
+	setting.addDropdown((dropdown) => {
+		dropdown
+			.addOption('auto', t('compatAuto'))
+			.addOption('standard', t('compatStandard'))
+			.addOption('reasoning', t('compatReasoning'))
+			.setValue(tab.plugin.settings.compatMode)
+			.onChange(async (value) => {
+				const mode = resolveCompatMode(value);
+				if (!mode) return;
+				applyToActiveProfile(tab.plugin, (profile) => {
+					profile.compatMode = mode;
+				});
+				tab.plugin.settings.compatMode = mode;
+				await tab.plugin.saveSettings();
+			});
 	});
 }
 

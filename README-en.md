@@ -22,14 +22,14 @@ Paste a Bilibili video link or BV id and the plugin automatically fetches video 
 - Automatic video metadata: title, author, publish date, duration, cover, etc.
 - Multi-part (multi-P) videos: when multiple parts are detected, switch parts in-page and re-summarize with one click; the `?p=N` parameter in the link selects that part automatically (a clear error is shown if the part does not exist); the note link and the timestamp jump links both point at the summarized part
 - Automatic subtitles (CC / AI subtitles) joined in chronological order as `[mm:ss] content` plain text; switch tracks in-page when multiple tracks exist
-- Long-subtitle chunking: key points distilled concurrently (concurrency adjustable, 1-5), then merged into the final summary to stay within model context; segments that still fail after retries are skipped and disclosed in the note
+- Long-subtitle chunking: key points distilled concurrently (concurrency adjustable, 1-5), then merged into the final summary to stay within model context; each chunk is tagged with the time range it covers, so key points carry `[mm:ss]` time tags and chapter notes of long videos line up with real timestamps; when the distilled key points still exceed the single-request limit they are condensed in additional levels (with a level cap), and the condensing is disclosed in the note; segments that still fail after retries are skipped and disclosed in the note
 - Streaming output: watch the summary as it is generated (falls back to a single response automatically if the provider doesn't support streaming; the connection is closed on streaming idle timeout; falls back to a single request when streaming is blocked by cross-origin policy)
 - Video chapters (view points): the uploader-provided chapter timeline is fetched together with subtitles (no extra request) and provided to the model for the chapter notes section; omitted for videos without chapters
 - Raw transcript saving (optional): append a collapsed appendix to the note, or write a companion transcript .md file in the output folder for retrieval and further processing
 - File name template: customize note file names with `{{bvid}}`, `{{title}}`, `{{author}}`, `{{year}}`, `{{month}}`, `{{date}}` (save date) and `{{pubdate}}` (publish date)
 - Token usage tracking: the generated note records the tokens consumed (accumulated across distill segments; always available without streaming, and in streaming mode it depends on the provider returning usage), also written to frontmatter as the numeric `tokens_total` field (aggregatable in Dataview)
 - Optional generation notes: the chunking / token-usage notes can be kept out of the note and shown only in the footer of the result card on the summary page (with usage / segment / subtitle-line stats)
-- Parameter compatibility: newer OpenAI reasoning models (o-series / gpt-5) automatically use `max_completion_tokens`
+- Model compatibility: a compatibility mode per API profile. Auto (default) identifies reasoning models by name (o-series / gpt-5: omits `temperature`, uses `max_completion_tokens` for the output limit) and, when the provider answers 400 that a parameter is unsupported, adjusts automatically and retries — later calls to the same endpoint and model send the adjusted parameters right away; you can also set Standard or Reasoning manually
 - Danmaku-assisted summary (experimental, off by default): danmaku sampled evenly over time as supplementary viewer-reaction context; the sample size is adjustable (50-2000)
 - History: recent summaries derived from the vault (available across sessions); open a note or re-summarize with one click; the panel can be hidden
 - Structured Markdown output: one-line summary / key points / detailed summary / chapter notes / key concepts / quotes / action items
@@ -39,7 +39,7 @@ Paste a Bilibili video link or BV id and the plugin automatically fetches video 
 - Optional cover image embedded under the note title
 - Summary page appearance: stage stepper, video info card with cover thumbnail, result card toolbar (copy / save / export Anki / edit transcript / open note), optional auto-copy to the clipboard; the accent color follows the Obsidian theme or a fixed hue, and narrow sidebars switch to a compact layout automatically
 - Custom note tags (empty = defaults based on the interface language); an English default prompt template is used when the interface language is English
-- Existing-summary detection: finds previous summaries for the same video vault-wide by BV id (not limited to the output folder); update the latest note — the original created time and old tags are preserved, and the overwrite semantics are stated in the dialog; "apply to all" during batch runs; companion transcript files are not counted as existing summaries
+- Existing-summary detection: finds previous summaries for the same video vault-wide by BV id (not limited to the output folder); updating only replaces the plugin-generated body region — handwritten content outside the markers and custom frontmatter fields are preserved, as are the original created time and old tags. Notes generated by 0.3.x or earlier have no markers, so the first update overwrites them whole (stated in the dialog); afterwards they are protected. "Apply to all" during batch runs; companion transcript files are not counted as existing summaries
 - Quick-entry command: "Re-summarize the current note" (available for notes with a BV id, or manual notes with a "Raw transcript" appendix)
 - Safe file names (illegal character replacement, length limits, path-traversal protection); output folders created automatically
 - File conflict strategy (when an existing summary of the same video is found): Overwrite updates the latest note directly; Ask prompts you to update or save as new; Append timestamp saves a new file without asking
@@ -72,6 +72,7 @@ The settings tab contains the following options (stored in local `data.json`, wh
 | API base URL | `https://api.openai.com/v1` | Address of an OpenAI-compatible endpoint |
 | API key | empty | Masked in the UI; stored in `data.json` (sync tools may carry this file away — see the privacy notes) |
 | Model | `gpt-4o-mini` | Must match the model ID provided by your provider |
+| Model compatibility mode | auto | Auto: identify reasoning models by name (o-series / gpt-5 omit `temperature` and use `max_completion_tokens`) and adjust automatically when the provider answers 400 that a parameter is unsupported, then retry; Standard / Reasoning: set manually; saved per profile |
 | Temperature | `0.3` | Sampling temperature, 0-2 |
 | Max tokens | `4096` | Max tokens per reply; 0 means no limit |
 | Timeout (seconds) | `120` | Per-request AI timeout |
@@ -153,6 +154,8 @@ tags:
   - "视频笔记"
 ---
 
+<!-- aisum:summary-start -->
+
 # Video title
 
 (AI-generated body: one-line summary / key points / detailed summary / chapter notes / key concepts / quotes / action items)
@@ -162,7 +165,11 @@ tags:
 ## Tags
 
 #ai-summary #bilibili #视频笔记
+
+<!-- aisum:summary-end -->
 ```
+
+Everything between the two `aisum:summary` comment markers (after the frontmatter) is the plugin-generated body region — the comments are hidden in reading view. When you re-summarize and choose "update the latest one", only that region is replaced: handwritten annotations outside it, and custom frontmatter fields you added yourself (aliases, cssclasses, custom properties), are kept.
 
 ## External service disclosure
 
@@ -178,7 +185,7 @@ Other than the above, the plugin sends no data anywhere else.
 
 - **Subtitle dependency**: summaries are based entirely on subtitles and metadata. When a video has no CC subtitles, AI subtitles require a login cookie, or risk control kicks in, the plugin reports a clear error instead of producing low-quality content
 - **API risk**: Bilibili has no official public API; endpoints may change or trigger risk control (-412/-352) at any time. Configuring a cookie improves success rates
-- **Duration limits**: very long subtitles are distilled in segments and merged, so some detail loss is inevitable; subtitle timestamps are kept as raw data without chapter alignment
+- **Duration limits**: very long subtitles are distilled in segments and merged; when the distilled key points still exceed the single-request limit they are condensed in additional levels, so some detail loss is inevitable (the note discloses the level count). Chapter times come from the time tags on the distilled key points and may still deviate if the model ignores them
 - **Concurrent batches**: with concurrency >1 the preview pane does not stream (increments from parallel tasks would interleave); requests fall back to single-response mode automatically
 - **Danmaku-assisted summary**: experimental; the danmaku API is an unofficial legacy endpoint. If its structure changes, the summary automatically degrades to exclude danmaku
 - **Mobile**: no Node/Electron-specific APIs are used; the desktop experience is well exercised — see [docs/testing-checklist.md](docs/testing-checklist.md) for the mobile verification checklist
@@ -210,12 +217,12 @@ src/
   types.ts                 # Settings & domain types, defaults, default prompt template
   i18n/                    # UI messages (zh / en) and the t() lookup
   settings/                # Settings tab: declarative rendering + search definitions (index), shared row builders (builders), newer setting rows (rows-extra), profile/preset management (profiles), migration (migrate), validation components (helpers)
-  views/                   # Summary view: orchestration (SummaryView), DOM skeleton (summary-dom), stage stepper (stepper), quick settings (quick-settings), and the metadata-card / history / queue-panel components
+  views/                   # Summary view: view (SummaryView, rendering and event binding only), flow orchestration layer (summary-runner, no DOM, unit-testable), DOM skeleton (summary-dom), stage stepper (stepper), quick settings (quick-settings), and the metadata-card / history / queue-panel components
   services/bilibili.ts     # BV/av parsing, metadata (API + page fallback), subtitle & chapter fetching, cookie check
   services/danmaku.ts      # Danmaku fetching, XML parsing and sampling
   services/openai-client.ts# OpenAI-compatible client: single calls, SSE streaming, error mapping, retries (incl. Retry-After)
   services/llm.ts          # Summarization pipeline: segmented distillation (concurrent + fault-tolerant), prompt assembly
-  services/queue.ts        # Batch queue (adjustable concurrency), input parsing (parallel expansion)
+  services/queue.ts        # Batch queue execution (adjustable concurrency), input parsing (parallel expansion), queue state machine
   services/markdown.ts     # Markdown assembly, vault-wide existing-summary detection, conflict strategy, transcript appendix/companion file, saving
   ui/ConfirmModal.ts       # Existing-summary prompt modal
   utils/                   # Text, fault-tolerant JSON, timeout/cancel/retry (incl. suggested delay) utilities

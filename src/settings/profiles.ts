@@ -19,7 +19,7 @@ export function applyToActiveProfile(plugin: AiSummaryPlugin, apply: (profile: P
 	if (profile) apply(profile);
 }
 
-/** 切换档案：把档案值镜像到顶层字段（含采样参数与自定义请求参数） */
+/** 切换档案：把档案值镜像到顶层字段（含采样参数、自定义请求参数与兼容模式） */
 export function switchProvider(plugin: AiSummaryPlugin, name: string, rerender: Rerender): void {
 	const profile = plugin.settings.providers.find((candidate) => candidate.name === name);
 	if (!profile) return;
@@ -32,6 +32,7 @@ export function switchProvider(plugin: AiSummaryPlugin, name: string, rerender: 
 	settings.maxTokens = profile.maxTokens;
 	settings.timeoutSeconds = profile.timeoutSeconds;
 	settings.extraBody = profile.extraBody;
+	settings.compatMode = profile.compatMode;
 	void plugin.saveSettings();
 	rerender();
 }
@@ -47,7 +48,7 @@ export function addProvider(plugin: AiSummaryPlugin, rerender: Rerender): void {
 	}
 	const profile: ProviderProfile = active
 		? { ...active, name }
-		: {
+			: {
 				name,
 				baseUrl: '',
 				apiKey: '',
@@ -56,6 +57,7 @@ export function addProvider(plugin: AiSummaryPlugin, rerender: Rerender): void {
 				maxTokens: settings.maxTokens,
 				timeoutSeconds: settings.timeoutSeconds,
 				extraBody: settings.extraBody,
+				compatMode: settings.compatMode,
 			};
 	settings.providers.push(profile);
 	settings.activeProvider = name;

@@ -1,14 +1,27 @@
 import { getLocale } from '../i18n';
 import { resolveDanmakuSampleLimit } from '../services/danmaku';
 import { resolveDistillConcurrency } from '../services/llm';
+import { resolveCompatMode } from '../services/openai-client';
 import { DEFAULT_SETTINGS } from '../types';
 import { ACCENT_COLORS } from '../types';
-import type { AiSummarySettings, ConflictStrategy, PromptPreset, ProviderProfile, TranscriptSaveMode } from '../types';
+import type {
+	AiSummarySettings,
+	ConflictStrategy,
+	ModelCompatMode,
+	PromptPreset,
+	ProviderProfile,
+	TranscriptSaveMode,
+} from '../types';
 
 /** transcriptSaveMode 的合法取值；存储中出现未知值时回退为默认 */
 const TRANSCRIPT_MODES: readonly TranscriptSaveMode[] = ['off', 'appendix', 'file'];
 /** conflictStrategy 的合法取值；存储中出现未知值时回退为默认 */
 const CONFLICT_STRATEGIES: readonly ConflictStrategy[] = ['timestamp', 'overwrite', 'ask'];
+
+/** 规范化模型兼容模式：未知或缺失（v7 及更早的设置）回退为默认 auto */
+function normalizeCompatMode(raw: unknown): ModelCompatMode {
+	return typeof raw === 'string' ? (resolveCompatMode(raw) ?? DEFAULT_SETTINGS.compatMode) : DEFAULT_SETTINGS.compatMode;
+}
 
 /**
  * 迁移旧版本设置数据到当前结构，并在每次加载时强制执行结构不变量。
@@ -62,6 +75,8 @@ export function migrateSettings(stored: Record<string, unknown>, fromVersion: nu
 	// 文本字段：非字符串回退默认；文件名模板不接受空白
 	if (typeof settings.extraInstructions !== 'string') settings.extraInstructions = DEFAULT_SETTINGS.extraInstructions;
 	if (typeof settings.extraBody !== 'string') settings.extraBody = DEFAULT_SETTINGS.extraBody;
+	// 模型兼容模式：未知或缺失回退默认（auto）
+	settings.compatMode = normalizeCompatMode(settings.compatMode);
 	if (typeof settings.fileNameTemplate !== 'string' || settings.fileNameTemplate.trim() === '') {
 		settings.fileNameTemplate = DEFAULT_SETTINGS.fileNameTemplate;
 	}
@@ -101,6 +116,7 @@ function migrateProviders(settings: AiSummarySettings): void {
 				maxTokens: settings.maxTokens,
 				timeoutSeconds: settings.timeoutSeconds,
 				extraBody: settings.extraBody,
+				compatMode: settings.compatMode,
 			},
 		];
 	}
@@ -117,6 +133,8 @@ function migrateProviders(settings: AiSummarySettings): void {
 		}
 		// 回填 v6 及更早档案缺失的自定义请求参数（取当时全局值，通常为空）
 		if (typeof profile.extraBody !== 'string') profile.extraBody = settings.extraBody;
+		// 回填 v7 及更早档案缺失的模型兼容模式（取当时全局值，即 auto）
+		profile.compatMode = normalizeCompatMode(profile.compatMode);
 	}
 }
 

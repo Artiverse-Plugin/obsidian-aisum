@@ -116,6 +116,16 @@ export function truncate(text: string, maxLength: number): string {
 	return `${text.slice(0, maxLength)}…`;
 }
 
+/** 解析 “mm:ss” 或 “h:mm:ss” 为秒；格式不符返回 null */
+export function parseSubtitleTimestamp(value: string): number | null {
+	const match = /^(\d{1,3}):([0-5]\d)(?::([0-5]\d))?$/.exec(value);
+	if (!match) return null;
+	const first = Number(match[1] ?? 0);
+	const second = Number(match[2] ?? 0);
+	// 两段是「分:秒」，三段是「时:分:秒」
+	return match[3] === undefined ? first * 60 + second : first * 3600 + second * 60 + Number(match[3]);
+}
+
 /**
  * 将行首（允许列表 / 标题前缀）的 mm:ss 或 h:mm:ss 时间戳转换为 Bilibili 跳转链接。
  * 仅处理行首形式，避免误伤正文中的比例等数字；超出视频时长的时间戳不转换；
@@ -137,11 +147,8 @@ export function linkifyTimestamps(text: string, videoUrl: string, durationSecond
 		}
 		if (fence !== null) return line;
 		return line.replace(linePattern, (match, prefix: string, timestamp: string) => {
-			const segments = timestamp.split(':').map((part) => Number(part));
-			const seconds =
-				segments.length >= 3
-					? (segments[0] ?? 0) * 3600 + (segments[1] ?? 0) * 60 + (segments[2] ?? 0)
-					: (segments[0] ?? 0) * 60 + (segments[1] ?? 0);
+			const seconds = parseSubtitleTimestamp(timestamp);
+			if (seconds === null) return match;
 			if (durationSeconds > 0 && seconds > durationSeconds + 5) return match;
 			return `${prefix}[${timestamp}](${videoUrl}${separator}t=${seconds})`;
 		});
