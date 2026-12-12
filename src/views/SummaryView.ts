@@ -6,7 +6,7 @@ import { saveAnkiCsv } from '../services/markdown';
 import { getRecentSummaries } from '../services/history';
 import type { HistoryEntry } from '../services/history';
 import { askExistingSummary } from '../ui/ConfirmModal';
-import { VIEW_TYPE_AI_SUMMARY } from '../types';
+import { DEFAULT_SETTINGS, VIEW_TYPE_AI_SUMMARY } from '../types';
 import type { SubtitleResult, SummaryResult, SummaryStage, SubtitleTrack, VideoMeta, VideoPage } from '../types';
 import { composeSummaryMarkdown, formatError } from '../utils/text';
 import { HistoryPanelView } from './history-panel';
@@ -521,7 +521,8 @@ export class SummaryView extends ItemView {
 				this.historyPanel.render([]);
 				return;
 			}
-			const limit = Math.max(1, Math.floor(this.plugin.settings.historyLimit || 8));
+			// 迁移层保证 historyLimit 为 1-50 的整数；此处仅防御直接构造视图的极端场景
+			const limit = Math.max(1, Math.floor(this.plugin.settings.historyLimit ?? DEFAULT_SETTINGS.historyLimit));
 			this.historyPanel.render(await getRecentSummaries(this.app, limit));
 		} catch {
 			// 历史加载失败不影响主流程

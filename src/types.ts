@@ -192,7 +192,7 @@ export interface ProviderProfile {
 	compatMode: ModelCompatMode;
 	/**
 	 * 切换到该档案时同步切换的提示词预设名（null/缺省 = 不绑定，保持当前预设）。
-	 * v8 引入：既有档案缺省为不绑定，升级不改变现有行为。
+	 * 既有档案缺省为不绑定，升级不改变现有行为（无需递增数据版本）。
 	 */
 	promptPreset?: string | null;
 }
