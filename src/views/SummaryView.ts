@@ -177,7 +177,14 @@ export class SummaryView extends ItemView {
 				this.syncResultTools();
 			},
 			onMeta: (context, subtitle) =>
-				this.renderMeta(context.meta, subtitle, context.tracks, context.pages, context.activePageCid),
+				this.renderMeta(
+					context.meta,
+					subtitle,
+					context.tracks,
+					context.pages,
+					context.activePageCid,
+					{ mergeMode: context.mergeMode, selectedLans: context.selectedTracks ?? undefined },
+				),
 			onResult: (result) => this.handleResult(result),
 			onStreamStart: () => {
 				this.streaming = true;
@@ -262,6 +269,8 @@ export class SummaryView extends ItemView {
 		this.metaCard = new MetaCardView(this.dom.metaEl, {
 			onPageSelect: (page) => void this.runner.switchPage(page),
 			onTrackSelect: (track) => void this.runner.switchTrack(track),
+			// 合并模式：chip 多选切换参与合并的轨道
+			onTrackToggle: (lan) => void this.runner.toggleTrackMerged(lan),
 		});
 		this.historyPanel = new HistoryPanelView(this.dom.historyEl, (entry) => void this.openHistoryEntry(entry));
 		this.queuePanel = new QueuePanelView(
@@ -298,7 +307,10 @@ export class SummaryView extends ItemView {
 			const result = this.runner.result;
 			const context = this.runner.context;
 			if (result && context) {
-				this.renderMeta(result.meta, result.subtitle, context.tracks, context.pages, context.activePageCid);
+				this.renderMeta(result.meta, result.subtitle, context.tracks, context.pages, context.activePageCid, {
+					mergeMode: context.mergeMode,
+					selectedLans: context.selectedTracks ?? undefined,
+				});
 			}
 		}
 		if (settings.showHistory !== this.appliedShowHistory) {
@@ -388,7 +400,10 @@ export class SummaryView extends ItemView {
 		const result = this.runner.result;
 		const context = this.runner.context;
 		if (!result || !context) return;
-		this.renderMeta(result.meta, result.subtitle, context.tracks, context.pages, context.activePageCid);
+		this.renderMeta(result.meta, result.subtitle, context.tracks, context.pages, context.activePageCid, {
+			mergeMode: context.mergeMode,
+			selectedLans: context.selectedTracks ?? undefined,
+		});
 		this.syncResultTools();
 		await this.renderPreview();
 	}
@@ -408,7 +423,10 @@ export class SummaryView extends ItemView {
 		const context = this.runner.context;
 		if (!context) return;
 		if (this.renderedCardKey !== metaCardKey(result.meta, result.subtitle)) {
-			this.renderMeta(result.meta, result.subtitle, context.tracks, context.pages, context.activePageCid);
+			this.renderMeta(result.meta, result.subtitle, context.tracks, context.pages, context.activePageCid, {
+					mergeMode: context.mergeMode,
+					selectedLans: context.selectedTracks ?? undefined,
+				});
 		}
 		void this.renderPreview();
 	}
@@ -432,9 +450,14 @@ export class SummaryView extends ItemView {
 		tracks: SubtitleTrack[],
 		pages: VideoPage[],
 		activePageCid: number | null,
+		options: { mergeMode?: boolean; selectedLans?: string[] } = {},
 	): void {
 		this.renderedCardKey = metaCardKey(meta, subtitle);
-		this.metaCard.render(meta, subtitle, tracks, pages, activePageCid, { showCover: this.appliedShowCover });
+		this.metaCard.render(meta, subtitle, tracks, pages, activePageCid, {
+			showCover: this.appliedShowCover,
+			mergeMode: options.mergeMode ?? false,
+			selectedLans: options.selectedLans,
+		});
 	}
 
 	/** 打开笔记（文件可能已被移动/删除：给出提示） */

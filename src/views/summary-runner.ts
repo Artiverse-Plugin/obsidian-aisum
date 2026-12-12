@@ -53,6 +53,10 @@ export interface RunContext {
 	chapters: VideoChapter[];
 	/** 本条目使用的弹幕采样文本（未启用或获取失败为 null）；同一视频换字幕轨道时复用 */
 	danmaku: string | null;
+	/** 字幕轨道合并模式开启（设置项；决定轨道 chip 是否多选交互） */
+	mergeMode: boolean;
+	/** 合并模式下用户手动勾选的轨道（lan 列表，按勾选顺序）；null 表示按语言优先级自动选轨 */
+	selectedTracks: string[] | null;
 }
 
 /** 启动一次总结的输入（视图从页面控件收集后传入） */
@@ -256,6 +260,20 @@ export class SummaryRunner {
 		const settings = this.settings();
 		await this.runTask(async (signal) => {
 			this.setStage('subtitle');
+			// 勾选轨道沿用当前展示结果的设定（分P切换不重置用户的手动选择）
+			const selectedTracks = this.displayed?.selectedTracks ?? null;
+			// 链接按新分P重建（落到该分P而不是 P1）；可对已调整过的元数据重复调用
+			const context: RunContext = {
+				meta: withPageMeta(source, page),
+				page,
+				tracks: [],
+				pages,
+				activePageCid: page.cid,
+				chapters: [],
+				danmaku: null,
+				mergeMode: settings.subtitleMergeMode === 'merge',
+				selectedTracks,
+			};
 			const { tracks, chapters, subtitle } = await fetchSubtitleForCid(
 				source.bvid,
 				page.cid,
@@ -263,17 +281,10 @@ export class SummaryRunner {
 				settings.subtitleLangPrefs,
 				settings.subtitleMergeMode === 'merge',
 				signal,
+				selectedTracks,
 			);
-			// 链接按新分P重建（落到该分P而不是 P1）；可对已调整过的元数据重复调用
-			const context: RunContext = {
-				meta: withPageMeta(source, page),
-				page,
-				tracks,
-				pages,
-				activePageCid: page.cid,
-				chapters,
-				danmaku: null,
-			};
+			context.tracks = tracks;
+			context.chapters = chapters;
 			const notes: string[] = [];
 			this.events.onMeta?.(context, subtitle);
 			context.danmaku = await this.fetchDanmaku(page.cid, notes, signal);
@@ -282,19 +293,54 @@ export class SummaryRunner {
 	}
 
 	/**
-	 * 切换字幕轨道：复用已获取的元数据、弹幕采样与看点，重新下载字幕并重新总结。
-	 * 单轨道模式下点击当前轨道为无操作；合并模式下轨道 chip 高亮「参与合并的轨道」，
-	 * 点击任意轨道则明确切换为该单轨道总结（用户选择覆盖自动合并规则）。
+	 * 切换字幕轨道（单轨道模式）：复用已获取的元数据、弹幕采样与看点，
+	 * 重新下载字幕并重新总结；点击当前轨道为无操作。
+	 * 合并模式下的轨道 chip 交互见 toggleTrackMerged。
 	 */
 	async switchTrack(track: SubtitleTrack): Promise<void> {
 		const shown = this.displayed;
 		if (this.running || !this.lastResult || !shown) return;
+		if (shown.mergeMode) return;
 		if (this.lastResult.subtitle.trackLan === track.lan) return;
 		// 同一视频换轨道：复用当前展示结果已取到的弹幕采样，不重新请求
 		const context: RunContext = { ...shown };
 		await this.runTask(async (signal) => {
 			this.setStage('subtitle');
 			const subtitle = await fetchSubtitleContent(track, signal);
+			this.events.onMeta?.(context, subtitle);
+			await this.summarizeAndFinish(context, subtitle, [], signal);
+		});
+	}
+
+	/**
+	 * 合并模式下勾选 / 取消轨道（chip 多选交互）：按点击顺序维护参与合并的轨道，
+	 * 取消全部则回退为按语言优先级自动选轨；重新获取合并字幕并重新总结。
+	 * 运行中或没有结果时忽略。
+	 */
+	async toggleTrackMerged(lan: string): Promise<void> {
+		const shown = this.displayed;
+		if (this.running || !this.lastResult || !shown || !shown.mergeMode) return;
+		const current = shown.selectedTracks ?? null;
+		const next = current && current.includes(lan)
+			? current.filter((item) => item !== lan)
+			: [...(current ?? []), lan];
+		// 取消全部：回退自动选轨
+		const selectedTracks = next.length > 0 ? next : null;
+		if ((current ?? null) === selectedTracks) return;
+		const context: RunContext = { ...shown, selectedTracks };
+		await this.runTask(async (signal) => {
+			this.setStage('subtitle');
+			const { tracks, chapters, subtitle } = await fetchSubtitleForCid(
+				shown.meta.bvid,
+				shown.activePageCid ?? 0,
+				this.settings().bilibiliCookie,
+				this.settings().subtitleLangPrefs,
+				true,
+				signal,
+				selectedTracks,
+			);
+			context.tracks = tracks;
+			context.chapters = chapters;
 			this.events.onMeta?.(context, subtitle);
 			await this.summarizeAndFinish(context, subtitle, [], signal);
 		});
@@ -438,6 +484,8 @@ export class SummaryRunner {
 			activePageCid: resource.cid,
 			chapters,
 			danmaku: null,
+			mergeMode: this.settings().subtitleMergeMode === 'merge',
+			selectedTracks: null,
 		};
 	}
 

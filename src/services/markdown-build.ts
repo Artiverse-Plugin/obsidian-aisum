@@ -264,10 +264,13 @@ export function buildMarkdown(
 	}
 	body.push(composeSummaryMarkdown(meta.title, summary));
 	// 「笔记写入生成说明」关闭时，分段 / 用量等说明仅在总结页展示，不进入笔记
-	if (settings.writeGenerationNotes) {
+	if (settings.writeGenerationNotes && notes.length > 0) {
+		// 说明属元信息：包进折叠引用，阅读视图默认收起，正文保持紧凑
+		const lines: string[] = [`> [!note]- ${t('generationNotesLabel')}`];
 		for (const note of notes) {
-			body.push(`> ${t('notePrefix')}${note}`);
+			lines.push(`> ${t('notePrefix')}${note}`);
 		}
+		body.push(lines.join('\n'));
 	}
 	if (options.transcript?.trim() && settings.transcriptSaveMode === 'appendix') {
 		body.push(buildTranscriptAppendix(options.transcript));

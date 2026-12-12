@@ -338,15 +338,32 @@ export function mergeSubtitleLines(
 	return out.map((line) => `[${formatSubtitleTimestamp(line.from)}] ${line.content}`);
 }
 
-/** 按语言优先级选出多条轨道用于合并（主轨道在前；导出供单元测试） */
-export function pickSubtitleTracksForMerge(tracks: SubtitleTrack[], langPrefs: string): SubtitleTrack[] {
+/** 按语言优先级选出多条轨道用于合并（主轨道在前；导出供单元测试）。
+ * selectedLans 提供时按用户勾选的轨道顺序选用（手动勾选覆盖自动规则），否则按语言优先级。
+ */
+export function pickSubtitleTracksForMerge(
+	tracks: SubtitleTrack[],
+	langPrefs: string,
+	selectedLans?: string[] | null,
+): SubtitleTrack[] {
 	if (tracks.length === 0) return [];
+	const picked: SubtitleTrack[] = [];
+	const seen = new Set<string>();
+	if (selectedLans && selectedLans.length > 0) {
+		// 手动勾选：按用户顺序选用勾选的轨道
+		for (const lan of selectedLans) {
+			const match = tracks.find((track) => track.lan === lan);
+			if (match && !seen.has(match.lan)) {
+				seen.add(match.lan);
+				picked.push(match);
+			}
+		}
+		return picked;
+	}
 	const prefs = langPrefs
 		.split(',')
 		.map((item) => item.trim().toLowerCase())
 		.filter((item) => item.length > 0);
-	const picked: SubtitleTrack[] = [];
-	const seen = new Set<string>();
 	// 先按偏好顺序精确匹配
 	for (const pref of prefs) {
 		const match = tracks.find((track) => track.lan.toLowerCase() === pref);
@@ -365,13 +382,16 @@ export function pickSubtitleTracksForMerge(tracks: SubtitleTrack[], langPrefs: s
 	return picked;
 }
 
-/** 下载并按时间轴合并多条字幕轨道；返回合并文本与来源轨道信息 */
+/** 下载并按时间轴合并多条字幕轨道；返回合并文本与来源轨道信息。
+ * selectedLans 提供时按用户勾选的轨道合并（手动勾选覆盖自动规则）。
+ */
 export async function fetchMergedSubtitleContent(
 	tracks: SubtitleTrack[],
 	langPrefs: string,
 	signal?: AbortSignal,
+	selectedLans?: string[] | null,
 ): Promise<SubtitleResult> {
-	const picked = pickSubtitleTracksForMerge(tracks, langPrefs);
+	const picked = pickSubtitleTracksForMerge(tracks, langPrefs, selectedLans);
 	if (picked.length === 0) {
 		throw new BilibiliError(t('errTrackPick'));
 	}
@@ -435,6 +455,7 @@ export async function fetchSubtitleForCid(
 	langPrefs: string,
 	merge?: boolean,
 	signal?: AbortSignal,
+	selectedLans?: string[] | null,
 ): Promise<{ tracks: SubtitleTrack[]; chapters: VideoChapter[]; subtitle: SubtitleResult }> {
 	throwIfCancelled(signal);
 	const { tracks, chapters } = await fetchSubtitleTracks(bvid, cid, cookie, signal);
@@ -444,7 +465,7 @@ export async function fetchSubtitleForCid(
 	const picked = pickSubtitleTrack(tracks, langPrefs);
 	let subtitle: SubtitleResult;
 	if (merge && tracks.length > 1) {
-		subtitle = await fetchMergedSubtitleContent(tracks, langPrefs, signal);
+		subtitle = await fetchMergedSubtitleContent(tracks, langPrefs, signal, selectedLans);
 	} else {
 		if (!picked) {
 			throw new BilibiliError(t('errTrackPick'));

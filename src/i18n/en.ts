@@ -191,6 +191,7 @@ export const en: Messages = {
 
 	// Save & note
 	notePrefix: 'Note: ',
+	generationNotesLabel: 'Generation notes',
 	transcriptAppendixHeading: 'Raw transcript',
 	transcriptAppendixLabel: 'Full transcript ({{count}} lines, click to expand)',
 	transcriptFileTitleSuffix: 'Transcript',

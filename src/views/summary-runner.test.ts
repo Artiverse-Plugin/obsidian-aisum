@@ -325,7 +325,7 @@ describe('SummaryRunner：分P与字幕轨道切换', () => {
 		if (!secondPage) throw new Error('测试素材缺少第二P');
 		await h.runner.switchPage(secondPage);
 
-		expect(fetchForCidMock).toHaveBeenCalledWith(A, 13, '', 'zh-CN, ai-zh, en', false, expect.anything());
+		expect(fetchForCidMock).toHaveBeenCalledWith(A, 13, '', 'zh-CN, ai-zh, en', false, expect.anything(), null);
 		expect(h.runner.result?.meta.url).toBe(`https://www.bilibili.com/video/${A}/?p=2`);
 		expect(h.runner.context).toMatchObject({ activePageCid: 13, page: { page: 2 }, chapters });
 		expect(summarizeMock.mock.calls.at(-1)?.[3]).toMatchObject({ chapters });
@@ -349,7 +349,7 @@ describe('SummaryRunner：分P与字幕轨道切换', () => {
 		expect(h.runner.result?.subtitle.trackLan).toBe('en');
 	});
 
-	it('合并模式下切换轨道：trackLan 为拼接串，点击轨道不再静默失效，按单轨道重新总结', async () => {
+	it('合并模式下勾选轨道：按勾选轨道重新合并总结（chip 多选交互入口）', async () => {
 		const chapters: VideoChapter[] = [{ from: 0, to: 30, content: '看点' }];
 		fetchResourceMock.mockImplementation(async (bvid, _cookie, _prefs, _stage, _signal, _page, merge) => {
 			const base = fetched(bvid, chapters);
@@ -365,16 +365,24 @@ describe('SummaryRunner：分P与字幕轨道切换', () => {
 			};
 		});
 		const h = harness({ subtitleMergeMode: 'merge' });
-		fetchContentMock.mockImplementation(async (track) => subtitle('英文轨道', track.lan));
+		fetchForCidMock.mockImplementation(async (_bvid, _cid, _cookie, _prefs, _merge, _signal, selectedLans) => ({
+			tracks: h.runner.context?.tracks ?? [],
+			chapters,
+			subtitle: {
+				text: '[00:00] 选定轨道的正文',
+				trackLan: (selectedLans ?? []).join('+'),
+				trackDoc: '选定',
+				lineCount: 1,
+			},
+		}));
 		await h.runner.run(videoRequest(A));
 		expect(h.runner.result?.subtitle.trackLan).toBe('zh-CN+en');
 
-		// 合并模式点某轨道：不再以拼接串判重而静默失效，走单轨道重新总结
-		const english = h.runner.context?.tracks.find((track) => track.lan === 'en');
-		if (!english) throw new Error('测试素材缺少英文轨道');
-		await h.runner.switchTrack(english);
+		// 勾选英文轨道：只按勾选的轨道重新合并总结
+		await h.runner.toggleTrackMerged('en');
 		expect(summarizeMock).toHaveBeenCalledTimes(2);
 		expect(h.runner.result?.subtitle.trackLan).toBe('en');
+		expect(fetchForCidMock).toHaveBeenLastCalledWith(A, 11, '', 'zh-CN, ai-zh, en', true, expect.anything(), ['en']);
 	});
 
 	it('运行中或没有结果时，切换操作被忽略；当前分P / 当前轨道不重复总结', async () => {

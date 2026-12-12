@@ -75,6 +75,8 @@ export async function runManualFlow(
 		activePageCid: null,
 		chapters: [],
 		danmaku: null,
+		mergeMode: false,
+		selectedTracks: null,
 	};
 	deps.setStage('summarize');
 	deps.events.onMeta?.(context, subtitle);

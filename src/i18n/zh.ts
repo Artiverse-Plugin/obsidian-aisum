@@ -181,6 +181,7 @@ export const zh = {
 
 	// 保存与笔记
 	notePrefix: '注意：',
+	generationNotesLabel: '生成说明',
 	transcriptAppendixHeading: '原始字幕',
 	transcriptAppendixLabel: '字幕全文（共 {{count}} 行，点击展开）',
 	transcriptFileTitleSuffix: '字幕',

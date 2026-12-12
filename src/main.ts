@@ -84,29 +84,21 @@ export default class AiSummaryPlugin extends Plugin {
 			},
 		});
 
-		// 重新总结当前笔记：含 BV 号的笔记按链接重跑；手动笔记从「原始字幕」附录提取转写重跑
+		// 重新总结当前笔记：正文含多个视频链接时批量重跑；含 BV 号的笔记按链接重跑；
+		// 手动笔记从「原始字幕」附录提取转写重跑
 		this.addCommand({
 			id: 'resummarize-active-note',
 			name: t('cmdResummarizeNote'),
 			checkCallback: (checking: boolean) => {
 				const activeFile = this.app.workspace.getActiveFile();
-				if (!activeFile) return false;
+				if (!activeFile || activeFile.extension !== 'md') return false;
+				// 资格判定走 metadataCache（同步）；正文链接提取与附录提取在执行时进行
 				const frontmatter = this.app.metadataCache.getFileCache(activeFile)?.frontmatter;
-				const bvid = typeof frontmatter?.bvid === 'string' ? frontmatter.bvid : '';
-				if (bvid) {
-					if (!checking) {
-						void this.openSummaryWithInput(bvid);
-					}
-					return true;
-				}
-				// 无 BV 号的手动笔记：资格判定走 metadataCache（同步），附录提取在执行时进行
-				if (frontmatter?.source === 'manual') {
-					if (!checking) {
-						void this.resummarizeFromNote(activeFile);
-					}
-					return true;
-				}
-				return false;
+				if (frontmatter?.bvid || frontmatter?.source === 'manual') return true;
+				// 无 frontmatter 标记的笔记：正文可能仍收藏了多个视频链接（批量重跑由执行时判定）
+				if (checking) return true;
+				void this.resummarizeActiveNote(activeFile);
+				return true;
 			},
 		});
 
@@ -163,6 +155,27 @@ export default class AiSummaryPlugin extends Plugin {
 		await this.activateSummaryView();
 		const view = this.app.workspace.getLeavesOfType(VIEW_TYPE_AI_SUMMARY)[0]?.view;
 		if (view instanceof SummaryView) view.runWithInput(input);
+	}
+
+	/** 重新总结当前笔记：BV 号笔记按链接重跑；手动笔记从附录提取转写重跑；其余笔记按正文链接批量重跑 */
+	private async resummarizeActiveNote(file: TFile): Promise<void> {
+		const frontmatter = this.app.metadataCache.getFileCache(file)?.frontmatter;
+		const bvid = typeof frontmatter?.bvid === 'string' ? frontmatter.bvid : '';
+		if (bvid) {
+			await this.openSummaryWithInput(bvid);
+			return;
+		}
+		if (frontmatter?.source === 'manual') {
+			await this.resummarizeFromNote(file);
+			return;
+		}
+		// 无 frontmatter 标记的笔记：正文可能收藏了多个视频链接，批量重跑
+		const links = parseBatchInputs(await this.app.vault.cachedRead(file)).join('\n');
+		if (!links) {
+			new Notice(t('noticeNoLinksInNote'));
+			return;
+		}
+		await this.openSummaryWithInput(links);
 	}
 
 	/** 从当前笔记正文中提取全部视频链接（BV / b23 短链 / av 号），交给批量总结 */
